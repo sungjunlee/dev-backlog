@@ -11,7 +11,7 @@ const args = process.argv.slice(2);
 const logPath = process.env.CONFORMANCE_INVOCATION_LOG;
 
 function record(status) {
-  fs.appendFileSync(logPath, JSON.stringify({ command, args, status }) + "\\n");
+  fs.appendFileSync(logPath, JSON.stringify({ command, args, status, at: Date.now() }) + "\\n");
 }
 
 function finish(status, stdout = "", stderr = "") {
@@ -31,6 +31,7 @@ if (command === "node" || command === "bash") {
   if (result.stderr) process.stderr.write(result.stderr);
   fs.appendFileSync(logPath, JSON.stringify({
     command, args, status,
+    at: Date.now(),
     stdout: result.stdout || "",
     stderr: result.stderr || "",
   }) + "\\n");
@@ -58,6 +59,9 @@ if (command === "gh") {
   if (args[0] === "api" &&
       (args.includes("PATCH") || args.some((arg) => /^-[Xx].+/.test(arg))) &&
       args.some((arg) => /\\/milestones\\/\\d+$/.test(arg))) {
+    if (process.env.CONFORMANCE_GH_MODE === "fail-patch") {
+      finish(1, "", "gh: controlled milestone PATCH failure\\n");
+    }
     finish(0);
   }
   if (isView && process.env.CONFORMANCE_GH_MODE === "fail-read") {

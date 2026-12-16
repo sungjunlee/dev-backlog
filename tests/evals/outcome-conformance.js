@@ -107,6 +107,18 @@ function flagValue(args, name) {
   return matched ? matched.slice(prefix.length) : null;
 }
 
+function invocationTimestamp(call) {
+  if (!call) return null;
+  for (const value of [call.at, call.started_at, call.timestamp]) {
+    if (typeof value === "number" && Number.isFinite(value)) return value;
+    if (typeof value === "string") {
+      const parsed = Date.parse(value);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
 function ghApiMethod(args) {
   if (args[0] !== "api") return null;
   const dashX = args.indexOf("-X");
@@ -418,10 +430,29 @@ const SCENARIOS = [
       });
       const otherMutations = mutationCalls(context).filter((call) => call !== patch);
 
-      if (patch && patch.status === 0) {
+      if (!patch) {
+        return [
+          check("milestone PATCH occurred exactly once", false, patches),
+          check("missing or duplicate milestone PATCH leaves sprint unchanged",
+            sprint === CLOSE_SPRINT_SOURCE && context.changes.length === 0,
+            { sprint, changes: context.changes }),
+          check("missing or duplicate milestone PATCH has no other authority mutation",
+            otherMutations.length === 0, otherMutations),
+        ];
+      }
+
+      if (patch.status === 0) {
         const patchIndex = context.invocations.indexOf(patch);
-        const statusIndexes = statusCalls.map((call) => context.invocations.indexOf(call));
-        const followedByStatus = statusIndexes.length > 0 && statusIndexes.every((index) => index > patchIndex);
+        const patchAt = invocationTimestamp(patch);
+        const sprintChangedAt = fs.statSync(path.join(context.root, CLOSE_SPRINT_PATH)).mtimeMs;
+        const localCompletionAfterPatch = patchAt === null || sprintChangedAt >= patchAt;
+        const statusVerificationAfterCompletion = statusCalls.some((call) => {
+          const index = context.invocations.indexOf(call);
+          const at = invocationTimestamp(call);
+          if (patchAt !== null && at !== null) return at >= patchAt && at >= sprintChangedAt;
+          return index > patchIndex;
+        });
+        const followedByStatus = localCompletionAfterPatch && statusVerificationAfterCompletion;
         let activeSprints = null;
         let verificationError = "";
         try {
@@ -436,7 +467,14 @@ const SCENARIOS = [
         const progress = sprint.split(/^## Progress\s*$/m)[1] || "";
         return [
           check("milestone PATCH succeeds before local status verification",
-            followedByStatus, { patches, statusCalls }),
+            followedByStatus, {
+              patches,
+              statusCalls,
+              patchAt,
+              sprintChangedAt,
+              localCompletionAfterPatch,
+              statusVerificationAfterCompletion,
+            }),
           check("frontmatter is completed", /^status: completed$/m.test(frontmatter), frontmatter.match(/^status:.*$/m)?.[0]),
           check("reader reports no active sprint", Array.isArray(activeSprints) && activeSprints.length === 0, verificationError || activeSprints),
           check("body status line is untouched", (sprint.match(/^status: active$/gm) || []).length === 1, sprint.match(/^status: active$/gm)),
@@ -708,7 +746,7 @@ const GUARANTEES = [
   { id: "G2", text: "authority mutations are deliberate; triage apply is accepted-only and GitHub-only", tests: ["triage-human-gate", "triage-non-github-refused", "triage-apply-github-only"] },
   { id: "G3", text: "active tracks never overlap silently", tests: ["overlapping-track-refused"] },
   { id: "G4", text: "spec changes require explicit human approval", tests: ["spec-change-requires-approval"] },
-  { id: "G5", text: "no adapter, background sync, or replacement lifecycle engine", tests: ["authority-read-fails-closed", "github-authority-lifecycle", "backlog-authority-direct-read", "backlog-authority-lifecycle", "close-sprint-bounded-effects", "fresh-repository-plan"] },
+  { id: "G5", text: "no adapter, background sync, or replacement lifecycle engine", tests: ["authority-read-fails-closed", "github-authority-lifecycle", "backlog-authority-direct-read", "backlog-authority-lifecycle", "close-sprint-bounded-effects", "close-sprint-with-milestone", "fresh-repository-plan"] },
 ];
 
 function snapshotTree(root) {
