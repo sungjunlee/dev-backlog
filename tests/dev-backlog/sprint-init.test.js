@@ -702,6 +702,50 @@ describe("createSprintFile", () => {
     assert.ok(fs.lstatSync(link).isSymbolicLink());
   });
 
+  it("refuses a live symlink sprint path and leaves its target untouched", (t) => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    fs.mkdirSync(sprintsDir, { recursive: true });
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "sprint-init-live-link-"));
+    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const target = path.join(outside, "target.md");
+    fs.writeFileSync(target, "outside content\n");
+    const link = path.join(sprintsDir, "2026-04-auth-system.md");
+    try {
+      fs.symlinkSync(target, link);
+    } catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        t.skip("Windows symlink privilege unavailable");
+        return;
+      }
+      throw error;
+    }
+
+    assert.throws(() => {
+      createSprintFile({
+        topic: "auth-system",
+        milestone: "Sprint W13",
+        sprintsDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+      });
+    }, /symbolic link/);
+    assert.equal(fs.readFileSync(target, "utf-8"), "outside content\n");
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+  });
+
+  it("refuses unsupported scope syntax before creating directories", () => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    assert.throws(() => {
+      createSprintFile({
+        topic: "bad-scope",
+        milestone: "M",
+        scope: ["src/**/*.ts"],
+        sprintsDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+      });
+    }, /--scope accepts directory prefixes only/);
+    assert.equal(fs.existsSync(path.join(tmpDir, ".dev-backlog")), false);
+  });
+
   it("does not overwrite a file that appears after the existence check", () => {
     const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
     fs.mkdirSync(sprintsDir, { recursive: true });

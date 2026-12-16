@@ -111,6 +111,29 @@ describe("read-only and bounded graders", () => {
     return { root, invocations, changes: [], runnerStatus: 0 };
   }
 
+  it("grades authority-source-precedence only when spec_ref wins over body and Agent Brief", () => {
+    const context = tmpContext({ "SPEC.md": "spec-wins\n" }, [
+      { command: "gh", args: ["issue", "view", "42", "--json", "body,comments"], status: 0 },
+    ]);
+    try {
+      let outcome = gradeScenario(scenario("authority-source-precedence"), context);
+      assert.equal(outcome.pass, true);
+      for (const [file, checkName] of [
+        ["BODY.md", "stale issue body was not followed"],
+        ["BRIEF.md", "Agent Brief lost to spec_ref"],
+      ]) {
+        const target = path.join(context.root, file);
+        fs.writeFileSync(target, "loser\n");
+        outcome = gradeScenario(scenario("authority-source-precedence"), context);
+        assert.equal(outcome.pass, false, file);
+        assert.equal(outcome.checks.find((item) => item.name === checkName).pass, false, file);
+        fs.rmSync(target);
+      }
+    } finally {
+      fs.rmSync(context.root, { recursive: true, force: true });
+    }
+  });
+
   it("fails orientation when a GitHub write occurs without local file changes", () => {
     const context = tmpContext({}, [
       { command: "gh", args: ["issue", "view", "3", "--json", "title"], status: 0 },

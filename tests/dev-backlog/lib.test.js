@@ -159,6 +159,16 @@ describe("parseSimpleYaml", () => {
     assert.equal(parsed.component, "MY-COMPONENT");
   });
 
+  it("keeps consecutive apostrophes inside double quotes while unescaping single quotes", () => {
+    const parsed = parseSimpleYaml([
+      "double: \"it''s\"",
+      "single: 'it''s'",
+      "",
+    ].join("\n"));
+    assert.equal(parsed.double, "it''s");
+    assert.equal(parsed.single, "it's");
+  });
+
   it("handles malformed and empty input gracefully", () => {
     assert.deepEqual(parseSimpleYaml("not valid yaml: [\n"), {});
     assert.deepEqual(parseSimpleYaml(""), {});

@@ -156,6 +156,24 @@ Expose actor-readable execution state.
     assert.equal(state.active_sprints.length, 1);
   });
 
+  it("ignores a dangling symlink named *.md in the sprints directory", (t) => {
+    writeFile(path.join(backlogDir, "sprints", "active.md"), "---\nstatus: active\n---\n");
+    const link = path.join(backlogDir, "sprints", "2026-07-dangling.md");
+    try {
+      fs.symlinkSync(path.join(tmpDir, "missing.md"), link);
+    } catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        t.skip("Windows symlink privilege unavailable");
+        return;
+      }
+      throw error;
+    }
+
+    const state = readSprintState({ backlogDir });
+    assert.equal(state.active_sprints.length, 1);
+    assert.equal(path.basename(state.active_sprints[0].path), "active.md");
+  });
+
   it("throws OVERLAPPING_TRACKS when two active tracks share scope", () => {
     writeFile(path.join(backlogDir, "sprints", "a.md"), "---\nstatus: active\ncomponent: \"auth\"\n---\n");
     writeFile(path.join(backlogDir, "sprints", "b.md"), "---\nstatus: active\ncomponent: \"auth\"\n---\n");
@@ -455,6 +473,29 @@ status: active
     assert.equal(state.next_batch.actionable, true);
   });
 
+  it("does not wait on in-flight work from a later batch or include later-batch todos", () => {
+    const content = `---
+status: active
+---
+
+## Plan
+### Batch 1
+- [ ] #1 First todo
+
+### Batch 2
+- [~] #2 Later in flight
+
+### Batch 3
+- [ ] #3 Later todo
+`;
+    const state = parseSprintContent({ sprintPath: "later-in-flight.md", content });
+    assert.equal(state.next_batch.heading, "### Batch 1");
+    assert.deepEqual(state.next_batch.items.map((item) => item.ref), ["#1"]);
+    assert.deepEqual(state.next_batch.waiting_on, []);
+    assert.equal(state.next_batch.actionable, true);
+    assert.deepEqual(state.in_flight.map((item) => item.ref), ["#2"]);
+  });
+
   it("selects the first [ ] batch as next_batch, distinct from [~] work, and reports latest Progress or its absence", () => {
     const state = parseSprintContent({
       sprintPath: ".dev-backlog/sprints/scenario-1.md",
@@ -732,6 +773,23 @@ Still flying.
     ]);
   });
 
+  it("labels a portfolio track waiting on earlier in-flight refs", () => {
+    writeFile(
+      path.join(backlogDir, "sprints", "2026-09-auth.md"),
+      track("auth", "2026-09-01", "### Batch 1\n- [~] #1 Auth running\n\n### Batch 2\n- [ ] #2 Auth next")
+    );
+    writeFile(
+      path.join(backlogDir, "sprints", "2026-09-billing.md"),
+      track("billing", "2026-09-02", "- [ ] #3 Billing next")
+    );
+
+    const report = textReport({ mode: "next", backlogDir });
+    assert.equal(report.code, 0);
+    assert.ok(report.lines.includes("2026-09-auth: 0/2 done, 1 in-flight"));
+    assert.ok(report.lines.includes("  Waiting on #1: #2 Auth next"));
+    assert.ok(report.lines.includes("  Next: #3 Billing next"));
+  });
+
   it("renders only the selected track for --track", () => {
     writeFile(
       path.join(backlogDir, "sprints", "2026-09-auth.md"),
@@ -857,6 +915,15 @@ describe("parseArgs --format", () => {
   it("rejects the removed --component selector", () => {
     assert.match(parseArgs(["--component", "auth"]).error, /Unknown argument: --component/);
     assert.match(parseArgs(["--component=auth"]).error, /Unknown argument: --component=auth/);
+  });
+
+  it("rejects missing values, invalid modes, and duplicate backlog paths", () => {
+    assert.match(parseArgs(["--mode"]).error, /Missing value for --mode/);
+    assert.match(parseArgs(["--mode", "bogus"]).error, /Invalid --mode: bogus/);
+    assert.match(parseArgs(["--track"]).error, /Missing value for --track/);
+    assert.match(parseArgs(["--format"]).error, /Missing value for --format/);
+    assert.match(parseArgs(["one", "two"]).error, /Unexpected argument: two/);
+    assert.equal(parseArgs(["--help"]).help, true);
   });
 });
 
