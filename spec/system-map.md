@@ -30,7 +30,7 @@ Retrieval/memory is not a product surface (#350 no-go).
 
 ## Core Flows
 
-1. **Read** the live task with the authority's Read verb (`gh issue view --json body,comments` by default; on GitHub an `## Agent Brief` comment overrides the body).
+1. **Read** the live task with the authority's Read verb (`gh issue view --json body,comments` by default; a `spec_ref:` line in the body overrides the body in every authority and, on GitHub, the `## Agent Brief` comment as well; absent `spec_ref:`, on GitHub the newest `## Agent Brief` comment overrides the body).
 2. **Admit** a sprint only for ordered multi-Issue batches, delegated/parallel
    handoff, cross-Issue/session context, or concurrent-track coordination.
 3. **Execute**: Issue AC and lifecycle stay on the task authority; an admitted sprint carries

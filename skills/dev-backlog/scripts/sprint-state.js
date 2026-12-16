@@ -289,7 +289,11 @@ function findNextBatch(planItems) {
   const firstTodo = planItems.find((item) => item.state === "todo");
   if (!firstTodo) return null;
 
-  if (!firstTodo[PLAN_ITEM_SOURCE].batch_heading) {
+  // Only a Plan with no batch headings at all treats every todo as one flat list.
+  const hasBatches = planItems.some(
+    (item) => item[PLAN_ITEM_SOURCE].batch_heading !== null
+  );
+  if (!hasBatches) {
     return {
       heading: null,
       items: planItems.filter((item) => item.state === "todo"),
@@ -299,7 +303,8 @@ function findNextBatch(planItems) {
   }
 
   // Batches are identified by position, not heading text, so a repeated
-  // heading cannot merge two batches.
+  // heading cannot merge two batches. Items before the first batch share the
+  // null batch and never merge with a later batch.
   const batch = firstTodo[PLAN_ITEM_SOURCE].batch_index;
   const waitingOn = planItems.filter((item) =>
     item.state === "in_flight"

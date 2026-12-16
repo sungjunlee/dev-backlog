@@ -84,6 +84,17 @@ function buildComponentFrontmatterLine(component) {
   return `component: "${component}"\n`;
 }
 
+// Milestone and topic must stay single-line and round-trip through the quoted
+// frontmatter scalar (no newlines or double quotes).
+function validateSprintText(label, value) {
+  if (typeof value !== "string" || /[\r\n]/.test(value)) {
+    throw new Error(`${label} must be a single line (no newline characters).`);
+  }
+  if (value.includes('"')) {
+    throw new Error(`${label} must not contain double quotes; got ${JSON.stringify(value)}`);
+  }
+}
+
 // scope: emitted only when --scope is given (D2); absent scope is never an error.
 function buildScopeFrontmatterLine(scope) {
   if (!Array.isArray(scope) || scope.length === 0) return "";
@@ -91,11 +102,13 @@ function buildScopeFrontmatterLine(scope) {
 }
 
 function buildSprintContent({ milestone, started, due, topic, component, scope }) {
+  validateSprintText("milestone", milestone);
+  validateSprintText("topic", topic);
   const componentLine = buildComponentFrontmatterLine(component);
   const scopeLine = buildScopeFrontmatterLine(scope);
 
   return `---
-milestone: ${milestone}
+milestone: "${milestone}"
 status: active
 started: ${started}
 due: ${due}
@@ -204,6 +217,10 @@ function createSprintFile({
   const started = today.toISOString().slice(0, 10);
   const topicSlug = slugify(topic) || "sprint";
   const sprintFile = path.join(sprintsDir, `${datePrefix}-${topicSlug}.md`);
+  const linkStat = lstatIfPresent(sprintFile);
+  if (linkStat && linkStat.isSymbolicLink()) {
+    throw new Error(`Refusing unsafe sprint file path: ${sprintFile} must not be a symbolic link.`);
+  }
   if (fileExists(sprintFile)) {
     throw new Error(`Sprint file already exists: ${sprintFile}`);
   }
@@ -216,7 +233,14 @@ function createSprintFile({
   const due = "TBD";
   const content = buildSprintContent({ milestone, started, due, topic, component, scope });
   mkdir(sprintsDir);
-  writeFile(sprintFile, content);
+  try {
+    writeFile(sprintFile, content, { flag: "wx" });
+  } catch (error) {
+    if (error && error.code === "EEXIST") {
+      throw new Error(`Sprint file already exists: ${sprintFile}`);
+    }
+    throw error;
+  }
 
   return {
     action: "sprint-init",

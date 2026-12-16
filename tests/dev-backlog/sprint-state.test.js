@@ -433,6 +433,28 @@ status: active
     assert.deepEqual(repeated.next_batch.items.map((item) => item.ref), ["#2"]);
   });
 
+  it("does not merge later batches when the first todo is outside any batch", () => {
+    const content = `---
+status: active
+---
+
+## Plan
+### Notes
+- [ ] #1 Before any batch
+
+### Batch 1
+- [~] #2 In flight
+
+### Batch 2
+- [ ] #3 Later todo
+`;
+    const state = parseSprintContent({ sprintPath: "pre-batch.md", content });
+    assert.equal(state.next_batch.heading, null);
+    assert.deepEqual(state.next_batch.items.map((item) => item.ref), ["#1"]);
+    assert.deepEqual(state.next_batch.waiting_on, []);
+    assert.equal(state.next_batch.actionable, true);
+  });
+
   it("selects the first [ ] batch as next_batch, distinct from [~] work, and reports latest Progress or its absence", () => {
     const state = parseSprintContent({
       sprintPath: ".dev-backlog/sprints/scenario-1.md",
