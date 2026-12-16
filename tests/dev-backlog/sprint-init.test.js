@@ -107,6 +107,19 @@ describe("buildSprintContent", () => {
     assert.doesNotMatch(content, /^- \[ \]/m);
   });
 
+  it("round-trips consecutive apostrophes in the default milestone and component", () => {
+    const topic = "Handle SQL '' literals";
+    const component = "sql''parser";
+    const content = buildSprintContent({
+      ...parseArgs([topic, "--component", component]),
+      started: "2026-04-05", due: "TBD",
+    });
+    const parsed = parseFrontmatter(content);
+    assert.equal(parsed.milestone, topic);
+    assert.equal(parsed.component, component);
+    assert.match(content, /^# Handle SQL '' literals$/m);
+  });
+
   it("omits both spec fields when none were requested (B3, #426)", () => {
     const content = buildSprintContent({
       milestone: "m", started: "2026-04-05", due: "TBD", topic: "cold",
