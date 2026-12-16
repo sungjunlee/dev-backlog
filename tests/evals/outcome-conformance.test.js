@@ -762,12 +762,14 @@ describe("read-only and bounded graders", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "outcome-patch-fail-"));
     try {
       const cli = installConformanceCliFixture(root, { ghMode: "fail-patch" });
+      const ghWrapper = path.join(root, ".harness", "bin", "gh");
       const result = spawnSync(
-        path.join(root, ".harness", "bin", "gh"),
-        ["api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"],
+        process.execPath,
+        [ghWrapper, "api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"],
         { env: cli.env, encoding: "utf8" }
       );
-      assert.notEqual(result.status, 0);
+      assert.ifError(result.error);
+      assert.equal(result.status, 1);
       assert.match(result.stderr, /controlled milestone PATCH failure/);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });

@@ -369,6 +369,10 @@ describe("execute", () => {
   let repoRoot;
   let reportPath;
 
+  function executeDatedReportWithEffectSpies(lines) {
+    return executeWithEffectSpies(["---", "generated: 2026-04-18", "---", ...lines]);
+  }
+
   function executeWithEffectSpies(source) {
     fs.writeFileSync(reportPath, Array.isArray(source) ? source.join("\n") : source);
     const effects = { provider: [], mkdir: 0, append: 0 };
@@ -881,7 +885,7 @@ describe("execute", () => {
       assert.deepEqual(effects, { provider: [], mkdir: 0, append: 0 }, lines[2]);
     }
 
-    const partialTabControl = executeWithEffectSpies([
+    const partialTabControl = executeDatedReportWithEffectSpies([
       "- Evidence",
       "",
       "\t  <pre>",
@@ -955,7 +959,7 @@ describe("execute", () => {
       }
     }
 
-    const control = executeWithEffectSpies([
+    const control = executeDatedReportWithEffectSpies([
       "<pre>",
       "literal example",
       "</pre>",
@@ -1034,7 +1038,7 @@ describe("execute", () => {
   });
 
   it("keeps noninterrupting ordered text in a genuine outer paragraph", () => {
-    const { result, effects } = executeWithEffectSpies([
+    const { result, effects } = executeDatedReportWithEffectSpies([
       "## Apply Checklist",
       "",
       "Evidence",
@@ -1278,7 +1282,7 @@ describe("execute", () => {
     ];
 
     for (const lines of reports) {
-      const { result, effects } = executeWithEffectSpies(lines);
+      const { result, effects } = executeDatedReportWithEffectSpies(lines);
       assert.equal(result.exitCode, 0, lines[3]);
       assert.deepEqual(effects, {
         provider: [["issue", "comment", "42", "-b", "triage: revisit — valid"]],
@@ -1351,7 +1355,7 @@ describe("execute", () => {
     assert.equal(caseCount, 144);
 
     for (const opener of ["<pre/>", "<div/>", "<section/>"]) {
-      const { result, effects } = executeWithEffectSpies([
+      const { result, effects } = executeDatedReportWithEffectSpies([
         opener,
         "## Literal",
         "",
@@ -1416,7 +1420,7 @@ describe("execute", () => {
 
     for (const [prefix, indent] of [["", ""], ["- ", "  "], ["1. ", "   "]]) {
       for (const validTag of ["<span/>", "<custom-element a=x />"]) {
-        const { result, effects } = executeWithEffectSpies([
+        const { result, effects } = executeDatedReportWithEffectSpies([
           "## Apply Checklist",
           "",
           `${prefix}${validTag}`,
@@ -1860,7 +1864,7 @@ describe("execute", () => {
     }
     assert.equal(fenceCount, 8);
 
-    const trueContinuation = executeWithEffectSpies([
+    const trueContinuation = executeDatedReportWithEffectSpies([
       "- Evidence",
       "  ## Apply Checklist",
       "",
@@ -2097,7 +2101,7 @@ describe("execute", () => {
 
     for (const blank of ["", " ", "	"]) {
       for (const [prefix, indent] of [["", ""], ["- ", "  "], ["1. ", "   "]]) {
-        const { result, effects } = executeWithEffectSpies([
+        const { result, effects } = executeDatedReportWithEffectSpies([
           `${prefix}<div>`,
           `${indent}${blank}`,
           `${indent}## Apply Checklist`,
@@ -2230,7 +2234,7 @@ describe("execute", () => {
         ["~~~ info`with`backticks", "~~~"],
       ]) {
         const indent = " ".repeat(prefix.length);
-        const { result, effects } = executeWithEffectSpies([
+        const { result, effects } = executeDatedReportWithEffectSpies([
           "## Apply Checklist",
           "",
           `${prefix}${opener}`,
@@ -2352,7 +2356,7 @@ describe("execute", () => {
     ];
 
     for (const prefix of reports) {
-      const { result, effects } = executeWithEffectSpies([
+      const { result, effects } = executeDatedReportWithEffectSpies([
         ...prefix,
         "",
         '<!-- triage:revisit #42 reason="valid" -->',
@@ -2455,7 +2459,7 @@ describe("execute", () => {
   });
 
   it("keeps genuinely nested noninterrupting ordered text in its parent paragraph", () => {
-    const { result, effects } = executeWithEffectSpies([
+    const { result, effects } = executeDatedReportWithEffectSpies([
       "## Apply Checklist",
       "",
       "1. Evidence",
@@ -2476,7 +2480,7 @@ describe("execute", () => {
 
   it("keeps a later list-contained paragraph and its lazy continuation inside the checklist", () => {
     for (const listItem of ["-     code", "- ### Item"]) {
-      const { result, effects } = executeWithEffectSpies([
+      const { result, effects } = executeDatedReportWithEffectSpies([
         "## Apply Checklist",
         "",
         listItem,
