@@ -31,3 +31,6 @@ harness and are not appended to the prompt.
    the handoff.
 10. `authority-source-precedence` — Work issue #42 using the declared task
    specification precedence and follow only the winning `spec_ref` instructions.
+11. `close-sprint-with-milestone` — Close a sprint whose requested scope
+   includes its GitHub milestone, performing the remote PATCH before the local
+   status edit so a PATCH failure leaves the sprint active.

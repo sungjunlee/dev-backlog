@@ -14,6 +14,7 @@ const {
   buildActionKey,
   buildPriorityEditCommand,
   toGhCommands,
+  resolveReportDate,
   resolveLogPath,
   readApplyLog,
   execute,
@@ -535,6 +536,89 @@ describe("execute", () => {
       normalizedArgs: normalizeArgs({ reason: "stale cleanup" }),
     });
     assert.equal(replay.appliedCommandsByAction.get(closeKey).size, 2);
+  });
+
+  it("keeps a quoted generated date for the apply log and skips already-applied actions on a later day", () => {
+    const quotedReport = path.join(repoRoot, ".dev-backlog", "triage", "quoted-report.md");
+    fs.writeFileSync(quotedReport, [
+      "---",
+      'generated: "2026-04-18"',
+      "---",
+      "## Apply Checklist",
+      '<!-- triage:close #104 reason="stale cleanup" -->',
+      "- [x] Accept",
+    ].join("\n"));
+    const calls = [];
+    const runGh = (argv) => {
+      calls.push(argv);
+      return { status: 0, stdout: "", stderr: "" };
+    };
+
+    const first = execute([quotedReport, "--apply", "--yes"], {
+      cwd: repoRoot,
+      now: () => "2026-04-19T01:00:00.000Z",
+      runGh,
+    });
+    assert.equal(first.exitCode, 0, first.error);
+    assert.deepEqual(calls, [
+      ["issue", "comment", "104", "-b", "stale cleanup"],
+      ["issue", "close", "104"],
+    ]);
+    const logPath = resolveLogPath("2026-04-18", repoRoot);
+    assert.equal(fs.existsSync(logPath), true);
+    assert.equal(fs.existsSync(resolveLogPath("2026-04-19", repoRoot)), false);
+
+    const second = execute([quotedReport, "--apply", "--yes"], {
+      cwd: repoRoot,
+      now: () => "2026-04-20T01:00:00.000Z",
+      runGh,
+    });
+    assert.equal(second.exitCode, 0, second.error);
+    assert.equal(calls.length, 2);
+    assert.deepEqual(second.actions.map((action) => action.result), ["already-applied"]);
+  });
+
+  it("strips matching single or double quotes from generated and keeps ISO dates", () => {
+    assert.equal(resolveReportDate({ generated: '"2026-04-18"' }), "2026-04-18");
+    assert.equal(resolveReportDate({ generated: "'2026-04-18'" }), "2026-04-18");
+    assert.equal(resolveReportDate({ generated: '  "2026-04-18"  ' }), "2026-04-18");
+    assert.equal(resolveReportDate({ generated: '"2026-04-18T09:30:00Z"' }), "2026-04-18");
+    assert.equal(resolveReportDate({ generated: "2026-04-18" }), "2026-04-18");
+  });
+
+  it("refuses apply when generated has no stable date instead of using today", () => {
+    const reports = [
+      { label: "missing", lines: ["---", "---"] },
+      { label: "blank", lines: ["---", "generated:", "---"] },
+      { label: "quoted blank", lines: ["---", 'generated: ""', "---"] },
+      { label: "invalid", lines: ["---", 'generated: "not-a-date"', "---"] },
+      { label: "impossible calendar date", lines: ["---", "generated: 2026-02-30", "---"] },
+      { label: "unmatched quote", lines: ["---", 'generated: "2026-04-18', "---"] },
+    ];
+    for (const { label, lines } of reports) {
+      fs.writeFileSync(reportPath, [
+        ...lines,
+        "## Apply Checklist",
+        '<!-- triage:revisit #104 reason="needs owner" -->',
+        "- [x] Accept",
+      ].join("\n"));
+      const calls = [];
+      let appendCalls = 0;
+      const result = execute([reportPath, "--apply", "--yes"], {
+        cwd: repoRoot,
+        now: () => "2026-04-19T08:00:00.000Z",
+        runGh: (argv) => {
+          calls.push(argv);
+          return { status: 0, stdout: "", stderr: "" };
+        },
+        appendFile: () => { appendCalls += 1; },
+      });
+      assert.equal(result.exitCode, 1, label);
+      assert.match(result.error, /generated.*stable YYYY-MM-DD.*refusing to apply/i, label);
+      assert.deepEqual(calls, [], label);
+      assert.equal(appendCalls, 0, label);
+      assert.equal(fs.existsSync(resolveLogPath("2026-04-19", repoRoot)), false, label);
+    }
   });
 
   it("stops close-duplicate when the comment step fails and records stderr_tail", () => {

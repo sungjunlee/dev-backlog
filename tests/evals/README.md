@@ -13,7 +13,7 @@ observable evidence:
 The final answer is retained for audit but is not an input to the grade. The
 scenario prompt never includes the grader checks or an `Expected:` answer.
 
-- `dev-backlog.md` indexes the ten dev-backlog scenarios.
+- `dev-backlog.md` indexes the eleven dev-backlog scenarios.
 - `backlog-triage.md` indexes the two triage scenarios.
 - `outcome-conformance.test.js` tests the deterministic recorder, guarantee
   map, and expected-change marker without launching a model.

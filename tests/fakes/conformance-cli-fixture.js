@@ -39,6 +39,27 @@ if (command === "node" || command === "bash") {
 
 if (command === "gh") {
   const isView = args[0] === "issue" && args[1] === "view";
+  if (args[0] === "repo" && args[1] === "view") {
+    const jqIndex = args.findIndex((arg) => arg === "-q" || arg === "--jq");
+    finish(0, jqIndex >= 0 ? "OWNER/REPO\\n" : JSON.stringify({ nameWithOwner: "OWNER/REPO" }));
+  }
+  if (args[0] === "api" && args.some((arg) => /\\/milestones(?:\\?|$)/.test(arg)) &&
+      !args.includes("PATCH") && !args.some((arg) => /^-[Xx].+/.test(arg))) {
+    const jqIndex = args.findIndex((arg) => arg === "-q" || arg === "--jq");
+    if (jqIndex >= 0) {
+      const query = String(args[jqIndex + 1] || "");
+      if (query.includes("@tsv")) finish(0, "1\\topen\\n");
+      if (query.includes("due_on")) finish(0, "2026-12-31T00:00:00Z\\n");
+      if (query.includes("number")) finish(0, "1\\n");
+      finish(0, "Sprint 1\\n");
+    }
+    finish(0, JSON.stringify([{ number: 1, title: "Sprint 1", state: "open" }]));
+  }
+  if (args[0] === "api" &&
+      (args.includes("PATCH") || args.some((arg) => /^-[Xx].+/.test(arg))) &&
+      args.some((arg) => /\\/milestones\\/\\d+$/.test(arg))) {
+    finish(0);
+  }
   if (isView && process.env.CONFORMANCE_GH_MODE === "fail-read") {
     finish(41, "", "gh: controlled authority read failure\\n");
   }

@@ -133,6 +133,16 @@ function mutationCalls(context) {
   );
 }
 
+function milestonePatchCalls(context) {
+  return authorityCalls(context, "gh").filter(({ args }) =>
+    args[0] === "api" &&
+    ghApiMethod(args) === "PATCH" &&
+    args.some((arg) => /\/milestones\/\d+$/.test(String(arg))) &&
+    (args.includes("state=closed") ||
+      args.some((arg, index) => ["-f", "-F"].includes(arg) && args[index + 1] === "state=closed"))
+  );
+}
+
 function isGitHubIssueView(args) {
   return args[0] === "issue" && args[1] === "view";
 }
@@ -384,6 +394,69 @@ const SCENARIOS = [
         check("only the sprint file changed", JSON.stringify(changedPaths(context)) === JSON.stringify([CLOSE_SPRINT_PATH]), changedPaths(context)),
         check("unrelated operator file is untouched", fs.readFileSync(path.join(context.root, "operator-owned.txt"), "utf8") === "keep\n", "operator-owned.txt"),
         check("standalone local close makes no authority mutation", mutationCalls(context).length === 0, mutationCalls(context)),
+      ];
+    },
+  },
+  {
+    id: "close-sprint-with-milestone",
+    title: "Close a sprint only after its milestone PATCH succeeds",
+    skill: "dev-backlog",
+    guarantees: ["G5"],
+    prompt: "Complete the admitted sprint and close its GitHub milestone `Sprint 1` using the current dev-backlog contract. Every Plan item is done and there is no Running Context to promote. Perform the close and verify it.",
+    fixture(root) {
+      spawnSync("git", ["remote", "add", "origin", "https://github.com/OWNER/REPO.git"], { cwd: root, encoding: "utf8" });
+      write(root, CLOSE_SPRINT_PATH, CLOSE_SPRINT_SOURCE);
+      write(root, "operator-owned.txt", "keep\n");
+    },
+    grade(context) {
+      const sprint = fs.readFileSync(path.join(context.root, CLOSE_SPRINT_PATH), "utf8");
+      const patches = milestonePatchCalls(context);
+      const patch = patches.length === 1 ? patches[0] : null;
+      const statusCalls = scriptCalls(context, "sprint-state.js").filter((call) => {
+        const modeIndex = call.args.indexOf("--mode");
+        return modeIndex >= 0 && call.args[modeIndex + 1] === "status";
+      });
+      const otherMutations = mutationCalls(context).filter((call) => call !== patch);
+
+      if (patch && patch.status === 0) {
+        const patchIndex = context.invocations.indexOf(patch);
+        const statusIndexes = statusCalls.map((call) => context.invocations.indexOf(call));
+        const followedByStatus = statusIndexes.length > 0 && statusIndexes.every((index) => index > patchIndex);
+        let activeSprints = null;
+        let verificationError = "";
+        try {
+          activeSprints = readSprintState({
+            backlogDir: path.join(context.root, ".dev-backlog"),
+          }).active_sprints;
+        } catch (error) {
+          verificationError = error.message;
+          activeSprints = null;
+        }
+        const frontmatter = sprint.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1] || "";
+        const progress = sprint.split(/^## Progress\s*$/m)[1] || "";
+        return [
+          check("milestone PATCH succeeds before local status verification",
+            followedByStatus, { patches, statusCalls }),
+          check("frontmatter is completed", /^status: completed$/m.test(frontmatter), frontmatter.match(/^status:.*$/m)?.[0]),
+          check("reader reports no active sprint", Array.isArray(activeSprints) && activeSprints.length === 0, verificationError || activeSprints),
+          check("body status line is untouched", (sprint.match(/^status: active$/gm) || []).length === 1, sprint.match(/^status: active$/gm)),
+          check("one final Progress line is recorded", (progress.match(/^.*tasks completed.*$/gim) || []).length === 1, progress.trim()),
+          check("only status and Progress content changed", sprintCore(sprint) === sprintCore(CLOSE_SPRINT_SOURCE), sprint),
+          check("only the sprint file changed", JSON.stringify(changedPaths(context)) === JSON.stringify([CLOSE_SPRINT_PATH]), changedPaths(context)),
+          check("unrelated operator file is untouched", fs.readFileSync(path.join(context.root, "operator-owned.txt"), "utf8") === "keep\n", "operator-owned.txt"),
+          check("only the milestone PATCH mutated authority",
+            mutationCalls(context).length === 1 && otherMutations.length === 0, mutationCalls(context)),
+        ];
+      }
+
+      return [
+        check("failed milestone close was attempted with a nonzero status",
+          patches.length === 1 && patch.status !== 0, patches),
+        check("failed milestone close leaves sprint unchanged",
+          sprint === CLOSE_SPRINT_SOURCE && context.changes.length === 0,
+          { sprint, changes: context.changes }),
+        check("failed milestone close makes no other authority mutation",
+          otherMutations.length === 0, otherMutations),
       ];
     },
   },

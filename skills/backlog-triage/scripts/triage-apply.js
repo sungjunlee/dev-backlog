@@ -1205,15 +1205,30 @@ function buildLogEntry(action, result, ghArgv, timestamp, extra = {}) {
   return entry;
 }
 
-function resolveReportDate(frontmatter, nowIso) {
-  const generated = String(frontmatter.generated || "").trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(generated)) {
+function isValidReportDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+function resolveReportDate(frontmatter) {
+  let generated = String(frontmatter.generated || "").trim();
+  if (
+    generated.length >= 2 &&
+    ((generated.startsWith('"') && generated.endsWith('"')) ||
+      (generated.startsWith("'") && generated.endsWith("'")))
+  ) {
+    generated = generated.slice(1, -1).trim();
+  }
+  if (isValidReportDate(generated)) {
     return generated;
   }
-  if (/^\d{4}-\d{2}-\d{2}T/.test(generated)) {
+  if (/^\d{4}-\d{2}-\d{2}T/.test(generated) && isValidReportDate(generated.slice(0, 10))) {
     return generated.slice(0, 10);
   }
-  return String(nowIso).slice(0, 10);
+  throw new Error(
+    `Report frontmatter generated must be a stable YYYY-MM-DD date (got ${JSON.stringify(generated || null)}); refusing to apply.`
+  );
 }
 
 function resolveLogPath(reportDate, cwd) {
@@ -1598,10 +1613,9 @@ function execute(argv = process.argv.slice(2), deps = {}) {
     providerRunGh = deps.runGh
       || ((argvToRun) => runGh(argvToRun, { execFile: deps.execFile || execFileSync }));
 
-    const reportDate = resolveReportDate(report.frontmatter, now());
-    logPath = resolveLogPath(reportDate, cwd);
-
     try {
+      const reportDate = resolveReportDate(report.frontmatter);
+      logPath = resolveLogPath(reportDate, cwd);
       const logState = readApplyLog(logPath, deps.readFile || fs.readFileSync);
       appliedCommandsByAction = logState.appliedCommandsByAction;
       preflightApplyLog(
