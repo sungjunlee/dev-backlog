@@ -83,3 +83,12 @@ it("keeps unverified Gitea outside the measured Task Authority table (#503)", ()
   const readme = fs.readFileSync(path.join(ROOT, "README.md"), "utf8");
   assert.match(readme, /GitLab is documented but not measured\. Gitea is unverified/i);
 });
+
+it("keeps spec_ref precedence over Agent Brief in the system map Read flow", () => {
+  const systemMap = fs.readFileSync(path.join(ROOT, "spec/system-map.md"), "utf8");
+  const readFlow = systemMap.split(/\r?\n/).find((line) => /^1\.\s+\*\*Read\*\*/.test(line));
+  assert.ok(readFlow, "system-map.md must keep its Core Flows Read item");
+  assert.match(readFlow, /spec_ref:/);
+  assert.match(readFlow, /overrides the body/i);
+  assert.match(readFlow, /Agent Brief/);
+});

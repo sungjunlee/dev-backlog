@@ -7,7 +7,7 @@ const { spawnSync } = require("child_process");
 const SKILL_SCRIPTS = path.resolve(__dirname, "../../skills/dev-backlog/scripts");
 const { checkSprintShape } = require(path.join(SKILL_SCRIPTS, "backlog-doctor.js"));
 const { runDoctor } = require(path.join(SKILL_SCRIPTS, "backlog-doctor.js"));
-const { readSprintState } = require(path.join(SKILL_SCRIPTS, "sprint-state.js"));
+const { readSprintState, parseFrontmatter } = require(path.join(SKILL_SCRIPTS, "sprint-state.js"));
 const {
   parseArgs,
   buildComponentFrontmatterLine,
@@ -99,12 +99,25 @@ describe("buildSprintContent", () => {
     });
 
     assert.match(content, /^---\n/);
-    assert.match(content, /milestone: Sprint W13/);
+    assert.match(content, /^milestone: "Sprint W13"$/m);
     assert.match(content, /started: 2026-04-05/);
     assert.match(content, /due: TBD\n---/);
     assert.match(content, /# auth-system/);
     assert.match(content, /^## Plan$/m);
     assert.doesNotMatch(content, /^- \[ \]/m);
+  });
+
+  it("round-trips consecutive apostrophes in the default milestone and component", () => {
+    const topic = "Handle SQL '' literals";
+    const component = "sql''parser";
+    const content = buildSprintContent({
+      ...parseArgs([topic, "--component", component]),
+      started: "2026-04-05", due: "TBD",
+    });
+    const parsed = parseFrontmatter(content);
+    assert.equal(parsed.milestone, topic);
+    assert.equal(parsed.component, component);
+    assert.match(content, /^# Handle SQL '' literals$/m);
   });
 
   it("omits both spec fields when none were requested (B3, #426)", () => {
@@ -344,7 +357,61 @@ describe("createSprintFile", () => {
     });
 
     assert.equal(result.due, "TBD");
-    assert.match(result.content, /^milestone: Sprint W16$/m);
+    assert.match(result.content, /^milestone: "Sprint W16"$/m);
+  });
+
+  it("quotes milestone values and rejects newlines or quotes before writing", () => {
+    const base = {
+      milestone: "Fix #123 login",
+      started: "2026-04-05",
+      due: "TBD",
+      topic: "Fix #123 login",
+    };
+    const content = buildSprintContent(base);
+    assert.match(content, /^milestone: "Fix #123 login"$/m);
+    const parsed = parseFrontmatter(content);
+    assert.equal(parsed.milestone, "Fix #123 login");
+    assert.equal(parsed.status, "active");
+
+    for (const [label, changes] of [
+      ["milestone newline", { milestone: "M\n---\nstatus: active" }],
+      ["milestone quote", { milestone: 'Fix "123" login' }],
+      ["topic newline", { topic: "Fix\n# heading" }],
+      ["topic quote", { topic: 'Fix "123"' }],
+    ]) {
+      assert.throws(() => buildSprintContent({ ...base, ...changes }),
+        /single line|double quotes/, label);
+    }
+  });
+
+  it("round-trips a milestone containing # and refuses unsafe text before file creation", () => {
+    const result = createSprintFile({
+      topic: "Fix #123 login",
+      milestone: "Fix #123 login",
+      sprintsDir: tmpDir,
+      today: new Date("2026-04-05T09:00:00Z"),
+    });
+    const parsed = parseFrontmatter(fs.readFileSync(result.sprintFile, "utf-8"));
+    assert.equal(parsed.milestone, "Fix #123 login");
+    assert.equal(parsed.status, "active");
+
+    const before = snapshot(tmpDir);
+    for (const [topic, milestone, message] of [
+      ["line\nbreak", "M", /single line/],
+      ["ok", "M\n---\nstatus: active", /single line/],
+      ['unclosed "quote', "M", /double quotes/],
+      ["ok", 'unclosed "quote', /double quotes/],
+      ["back\\slash", "M", /backslashes/],
+      ["ok", "C:\\", /backslashes/],
+    ]) {
+      assert.throws(() => createSprintFile({
+        topic,
+        milestone,
+        sprintsDir: tmpDir,
+        today: new Date("2026-05-05T09:00:00Z"),
+      }), message);
+    }
+    assert.deepEqual(snapshot(tmpDir), before);
   });
 
   it("generates sprint files that pass the doctor shape check (#339)", () => {
@@ -604,6 +671,53 @@ describe("createSprintFile", () => {
       });
     }, /Sprint file already exists/);
     assert.equal(fs.readFileSync(path.join(tmpDir, "2026-04-auth-system.md"), "utf-8"), "existing content");
+  });
+
+  it("refuses a dangling symlink sprint path without following it", (t) => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    fs.mkdirSync(sprintsDir, { recursive: true });
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), "sprint-init-link-target-"));
+    t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+    const target = path.join(outside, "escaped.md");
+    const link = path.join(sprintsDir, "2026-04-auth-system.md");
+    try {
+      fs.symlinkSync(target, link);
+    } catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        t.skip("Windows symlink privilege unavailable");
+        return;
+      }
+      throw error;
+    }
+
+    assert.throws(() => {
+      createSprintFile({
+        topic: "auth-system",
+        milestone: "Sprint W13",
+        sprintsDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+      });
+    }, /symbolic link/);
+    assert.equal(fs.existsSync(target), false);
+    assert.ok(fs.lstatSync(link).isSymbolicLink());
+  });
+
+  it("does not overwrite a file that appears after the existence check", () => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    fs.mkdirSync(sprintsDir, { recursive: true });
+    const target = path.join(sprintsDir, "2026-04-race.md");
+    fs.writeFileSync(target, "existing content");
+
+    assert.throws(() => {
+      createSprintFile({
+        topic: "race",
+        milestone: "M",
+        sprintsDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+        fileExists: () => false,
+      });
+    }, /Sprint file already exists/);
+    assert.equal(fs.readFileSync(target, "utf-8"), "existing content");
   });
 
   it("creates sprintsDir when it does not exist", () => {

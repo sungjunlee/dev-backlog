@@ -36,10 +36,8 @@ function slugify(text) {
 }
 
 function stripQuotes(text) {
-  if (
-    (text.startsWith('"') && text.endsWith('"')) ||
-    (text.startsWith("'") && text.endsWith("'"))
-  ) {
+  if (text.startsWith('"') && text.endsWith('"')) return text.slice(1, -1);
+  if (text.startsWith("'") && text.endsWith("'")) {
     return text.slice(1, -1).replace(/''/g, "'");
   }
   return text;
