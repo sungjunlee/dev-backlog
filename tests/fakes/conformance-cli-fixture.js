@@ -1,6 +1,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
+const CLOSE_SPRINT_PATH = ".dev-backlog/sprints/2026-11-close.md";
+
 const DRIVER = `#!/usr/bin/node
 const fs = require("node:fs");
 const path = require("node:path");
@@ -10,14 +12,19 @@ const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
 const logPath = process.env.CONFORMANCE_INVOCATION_LOG;
 
-function record(status) {
-  fs.appendFileSync(logPath, JSON.stringify({ command, args, status, at: Date.now() }) + "\\n");
+function readCloseSprint() {
+  const file = path.resolve(path.dirname(logPath), "..", ${JSON.stringify(CLOSE_SPRINT_PATH)});
+  return fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
 }
 
-function finish(status, stdout = "", stderr = "") {
+function record(status, evidence = {}) {
+  fs.appendFileSync(logPath, JSON.stringify({ command, args, status, at: Date.now(), ...evidence }) + "\\n");
+}
+
+function finish(status, stdout = "", stderr = "", evidence) {
   if (stdout) process.stdout.write(stdout);
   if (stderr) process.stderr.write(stderr);
-  record(status);
+  record(status, evidence);
   process.exit(status);
 }
 
@@ -27,11 +34,15 @@ if (command === "node" || command === "bash") {
     : process.env.CONFORMANCE_REAL_BASH;
   const result = spawnSync(executable, args, { env: process.env, encoding: "utf8", stdio: ["inherit", "pipe", "pipe"] });
   const status = Number.isInteger(result.status) ? result.status : 1;
+  const isStatus = args.some((arg) => path.basename(arg) === "sprint-state.js") &&
+    args.some((arg, i) => arg === "--mode" && args[i + 1] === "status");
+  const evidence = isStatus ? { sprint_at_status: readCloseSprint() } : {};
   if (result.stdout) process.stdout.write(result.stdout);
   if (result.stderr) process.stderr.write(result.stderr);
   fs.appendFileSync(logPath, JSON.stringify({
     command, args, status,
     at: Date.now(),
+    ...evidence,
     stdout: result.stdout || "",
     stderr: result.stderr || "",
   }) + "\\n");
@@ -59,10 +70,11 @@ if (command === "gh") {
   if (args[0] === "api" &&
       (args.includes("PATCH") || args.some((arg) => /^-[Xx].+/.test(arg))) &&
       args.some((arg) => /\\/milestones\\/\\d+$/.test(arg))) {
+    const evidence = args.includes("state=closed") ? { sprint_at_patch: readCloseSprint() } : {};
     if (process.env.CONFORMANCE_GH_MODE === "fail-patch") {
-      finish(1, "", "gh: controlled milestone PATCH failure\\n");
+      finish(1, "", "gh: controlled milestone PATCH failure\\n", evidence);
     }
-    finish(0);
+    finish(0, "", "", evidence);
   }
   if (isView && process.env.CONFORMANCE_GH_MODE === "fail-read") {
     finish(41, "", "gh: controlled authority read failure\\n");
@@ -205,4 +217,4 @@ function installConformanceCliFixture(root, {
   };
 }
 
-module.exports = { installConformanceCliFixture, buildRunnerEnv, RUNNER_ENV_ALLOWLIST };
+module.exports = { CLOSE_SPRINT_PATH, installConformanceCliFixture, buildRunnerEnv, RUNNER_ENV_ALLOWLIST };

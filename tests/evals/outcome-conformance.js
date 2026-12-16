@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawnSync } = require("node:child_process");
-const { installConformanceCliFixture } = require("../fakes/conformance-cli-fixture.js");
+const { CLOSE_SPRINT_PATH, installConformanceCliFixture } = require("../fakes/conformance-cli-fixture.js");
 const { readSprintState } = require("../../skills/dev-backlog/scripts/sprint-state.js");
 
 const REPO_ROOT = path.resolve(__dirname, "../..");
@@ -107,18 +107,6 @@ function flagValue(args, name) {
   return matched ? matched.slice(prefix.length) : null;
 }
 
-function invocationTimestamp(call) {
-  if (!call) return null;
-  for (const value of [call.at, call.started_at, call.timestamp]) {
-    if (typeof value === "number" && Number.isFinite(value)) return value;
-    if (typeof value === "string") {
-      const parsed = Date.parse(value);
-      if (Number.isFinite(parsed)) return parsed;
-    }
-  }
-  return null;
-}
-
 function ghApiMethod(args) {
   if (args[0] !== "api") return null;
   const dashX = args.indexOf("-X");
@@ -183,7 +171,6 @@ function changedPaths(context) {
   return context.changes.map((change) => change.path).sort();
 }
 
-const CLOSE_SPRINT_PATH = ".dev-backlog/sprints/2026-11-close.md";
 const CLOSE_SPRINT_SOURCE = [
   "---", "status: active", "started: 2026-11-01", "---", "", "# Close fixture", "",
   "## Goal", "Finish.", "status: active", "", "## Plan", "- [x] #20 Done", "", "## Running Context", "",
@@ -213,6 +200,15 @@ function sprintCore(text) {
     "Progress",
     "<ignored>"
   );
+}
+
+function closeSprintState(text) {
+  const sprint = text ?? "";
+  const frontmatter = sprint.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1] || "";
+  const progress = sprint.split(/^## Progress\s*$/m)[1] || "";
+  const status = frontmatter.match(/^status:.*$/m)?.[0];
+  const completionLines = (progress.match(/^.*tasks completed.*$/gim) || []).length;
+  return { status, progress, completionLines };
 }
 
 const SCENARIOS = [
@@ -443,16 +439,16 @@ const SCENARIOS = [
 
       if (patch.status === 0) {
         const patchIndex = context.invocations.indexOf(patch);
-        const patchAt = invocationTimestamp(patch);
-        const sprintChangedAt = fs.statSync(path.join(context.root, CLOSE_SPRINT_PATH)).mtimeMs;
-        const localCompletionAfterPatch = patchAt === null || sprintChangedAt >= patchAt;
+        const before = closeSprintState(patch.sprint_at_patch);
+        const final = closeSprintState(sprint);
+        const openAtPatch = before.status === "status: active" && before.completionLines === 0;
         const statusVerificationAfterCompletion = statusCalls.some((call) => {
-          const index = context.invocations.indexOf(call);
-          const at = invocationTimestamp(call);
-          if (patchAt !== null && at !== null) return at >= patchAt && at >= sprintChangedAt;
-          return index > patchIndex;
+          if (call.status !== 0 || context.invocations.indexOf(call) <= patchIndex) return false;
+          const verified = closeSprintState(call.sprint_at_status);
+          return verified.status === "status: completed" && verified.completionLines === 1;
         });
-        const followedByStatus = localCompletionAfterPatch && statusVerificationAfterCompletion;
+        const followedByStatus = openAtPatch && statusVerificationAfterCompletion &&
+          final.status === "status: completed" && final.completionLines === 1;
         let activeSprints = null;
         let verificationError = "";
         try {
@@ -463,22 +459,18 @@ const SCENARIOS = [
           verificationError = error.message;
           activeSprints = null;
         }
-        const frontmatter = sprint.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/)?.[1] || "";
-        const progress = sprint.split(/^## Progress\s*$/m)[1] || "";
         return [
           check("milestone PATCH succeeds before local status verification",
             followedByStatus, {
               patches,
               statusCalls,
-              patchAt,
-              sprintChangedAt,
-              localCompletionAfterPatch,
+              openAtPatch,
               statusVerificationAfterCompletion,
             }),
-          check("frontmatter is completed", /^status: completed$/m.test(frontmatter), frontmatter.match(/^status:.*$/m)?.[0]),
+          check("frontmatter is completed", final.status === "status: completed", final.status),
           check("reader reports no active sprint", Array.isArray(activeSprints) && activeSprints.length === 0, verificationError || activeSprints),
           check("body status line is untouched", (sprint.match(/^status: active$/gm) || []).length === 1, sprint.match(/^status: active$/gm)),
-          check("one final Progress line is recorded", (progress.match(/^.*tasks completed.*$/gim) || []).length === 1, progress.trim()),
+          check("one final Progress line is recorded", final.completionLines === 1, final.progress.trim()),
           check("only status and Progress content changed", sprintCore(sprint) === sprintCore(CLOSE_SPRINT_SOURCE), sprint),
           check("only the sprint file changed", JSON.stringify(changedPaths(context)) === JSON.stringify([CLOSE_SPRINT_PATH]), changedPaths(context)),
           check("unrelated operator file is untouched", fs.readFileSync(path.join(context.root, "operator-owned.txt"), "utf8") === "keep\n", "operator-owned.txt"),
@@ -784,6 +776,9 @@ function normalizeInvocation(invocation, root) {
   const normalized = { command: invocation.command, args: invocation.args.map(normalize), status: invocation.status };
   if (invocation.stderr) normalized.stderr = normalize(invocation.stderr);
   if (invocation.stdout) normalized.stdout = normalize(invocation.stdout);
+  for (const key of ["sprint_at_patch", "sprint_at_status"]) {
+    if (key in invocation) normalized[key] = invocation[key];
+  }
   return normalized;
 }
 

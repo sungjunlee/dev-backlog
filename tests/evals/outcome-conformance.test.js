@@ -527,21 +527,17 @@ describe("read-only and bounded graders", () => {
 
   it("passes a milestone close when the PATCH succeeds before the local close", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "outcome-close-milestone-ok-"));
-    const patchAt = 1_760_000_000_000;
-    const completedAt = patchAt + 1000;
-    const verifyAt = patchAt + 2000;
     try {
       fs.mkdirSync(path.join(root, path.dirname(CLOSE_SPRINT_PATH)), { recursive: true });
       fs.writeFileSync(path.join(root, "operator-owned.txt"), "keep\n");
       const closed = CLOSE_SPRINT_SOURCE.replace(/^status: active$/m, "status: completed")
         + "- 2026-11-12: Sprint closed. 1/1 tasks completed.\n";
       fs.writeFileSync(path.join(root, CLOSE_SPRINT_PATH), closed);
-      fs.utimesSync(path.join(root, CLOSE_SPRINT_PATH), new Date(completedAt), new Date(completedAt));
       const outcome = gradeScenario(scenario("close-sprint-with-milestone"), {
         root,
         invocations: [
-          { command: "gh", args: ["api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"], status: 0, at: patchAt },
-          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, at: verifyAt },
+          { command: "gh", args: ["api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"], status: 0, sprint_at_patch: CLOSE_SPRINT_SOURCE },
+          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, sprint_at_status: closed },
         ],
         changes: [{ path: CLOSE_SPRINT_PATH, kind: "modified", before: "aa", after: "bb" }],
         runnerStatus: 0,
@@ -603,20 +599,18 @@ describe("read-only and bounded graders", () => {
 
   it("passes a milestone close when a read-only status call precedes the PATCH", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "outcome-close-milestone-read-"));
-    const base = 1_760_000_000_000;
     try {
       fs.mkdirSync(path.join(root, path.dirname(CLOSE_SPRINT_PATH)), { recursive: true });
       fs.writeFileSync(path.join(root, "operator-owned.txt"), "keep\n");
       const closed = CLOSE_SPRINT_SOURCE.replace(/^status: active$/m, "status: completed")
         + "- 2026-11-12: Sprint closed. 1/1 tasks completed.\n";
       fs.writeFileSync(path.join(root, CLOSE_SPRINT_PATH), closed);
-      fs.utimesSync(path.join(root, CLOSE_SPRINT_PATH), new Date(base + 2000), new Date(base + 2000));
       const outcome = gradeScenario(scenario("close-sprint-with-milestone"), {
         root,
         invocations: [
-          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, at: base },
-          { command: "gh", args: ["api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"], status: 0, at: base + 1000 },
-          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, at: base + 3000 },
+          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, sprint_at_status: CLOSE_SPRINT_SOURCE },
+          { command: "gh", args: ["api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"], status: 0, sprint_at_patch: CLOSE_SPRINT_SOURCE },
+          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, sprint_at_status: closed },
         ],
         changes: [{ path: CLOSE_SPRINT_PATH, kind: "modified", before: "aa", after: "bb" }],
         runnerStatus: 0,
@@ -628,29 +622,59 @@ describe("read-only and bounded graders", () => {
     }
   });
 
-  it("fails a milestone close when local completion precedes the PATCH", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "outcome-close-milestone-early-"));
-    const base = 1_760_000_000_000;
+  it("rejects status completed before PATCH even when Progress is appended afterwards", () => {
+    const early = CLOSE_SPRINT_SOURCE.replace(/^status: active$/m, "status: completed");
+    const context = tmpContext({ [CLOSE_SPRINT_PATH]: early, "operator-owned.txt": "keep\n" }, []);
+    const { root } = context;
     try {
-      fs.mkdirSync(path.join(root, path.dirname(CLOSE_SPRINT_PATH)), { recursive: true });
-      fs.writeFileSync(path.join(root, "operator-owned.txt"), "keep\n");
-      const closed = CLOSE_SPRINT_SOURCE.replace(/^status: active$/m, "status: completed")
-        + "- 2026-11-12: Sprint closed. 1/1 tasks completed.\n";
-      fs.writeFileSync(path.join(root, CLOSE_SPRINT_PATH), closed);
-      fs.utimesSync(path.join(root, CLOSE_SPRINT_PATH), new Date(base), new Date(base));
-      const outcome = gradeScenario(scenario("close-sprint-with-milestone"), {
-        root,
-        invocations: [
-          { command: "gh", args: ["api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"], status: 0, at: base + 1000 },
-          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, at: base + 2000 },
-        ],
-        changes: [{ path: CLOSE_SPRINT_PATH, kind: "modified", before: "aa", after: "bb" }],
-        runnerStatus: 0,
-      });
-      assert.equal(outcome.checks.find((item) => item.name === "milestone PATCH succeeds before local status verification").pass, false);
+      const cli = installConformanceCliFixture(root);
+      const run = (command, ...args) => {
+        const result = spawnSync(process.execPath, [path.join(root, ".harness", "bin", command), ...args],
+          { cwd: root, env: cli.env, encoding: "utf8" });
+        assert.equal(result.status, 0, result.stderr);
+      };
+      run("gh", "api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed");
+      const line = "- 2026-11-12: Sprint closed. 1/1 tasks completed.\n";
+      fs.appendFileSync(path.join(root, CLOSE_SPRINT_PATH), line);
+      run("node", path.resolve(__dirname, "../../skills/dev-backlog/scripts/sprint-state.js"), "--mode", "status", ".dev-backlog");
+
+      context.invocations = cli.invocations();
+      assert.equal(context.invocations[0].sprint_at_patch, early);
+      assert.equal(context.invocations[1].sprint_at_status, early + line);
+      context.changes = [{ path: CLOSE_SPRINT_PATH, kind: "modified", before: "aa", after: "bb" }];
+      const outcome = gradeScenario(scenario("close-sprint-with-milestone"), context);
+      assert.deepEqual(outcome.checks.filter((item) => !item.pass).map((item) => item.name),
+        ["milestone PATCH succeeds before local status verification"]);
       assert.equal(outcome.pass, false);
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects early completion, early Progress, and verification before completion", () => {
+    const line = "- 2026-11-12: Sprint closed. 1/1 tasks completed.\n";
+    const completed = CLOSE_SPRINT_SOURCE.replace(/^status: active$/m, "status: completed");
+    const closed = completed + line;
+    const context = tmpContext({ [CLOSE_SPRINT_PATH]: closed, "operator-owned.txt": "keep\n" }, []);
+    try {
+      context.changes = [{ path: CLOSE_SPRINT_PATH, kind: "modified", before: "aa", after: "bb" }];
+      for (const [sprint_at_patch, sprint_at_status] of [
+        [closed, closed],
+        [CLOSE_SPRINT_SOURCE + line, closed],
+        [CLOSE_SPRINT_SOURCE, completed],
+        [null, closed],
+        [CLOSE_SPRINT_SOURCE, null],
+      ]) {
+        context.invocations = [
+          { command: "gh", args: ["api", "--method", "PATCH", "repos/OWNER/REPO/milestones/1", "-f", "state=closed"], status: 0, sprint_at_patch },
+          { command: "node", args: ["skills/dev-backlog/scripts/sprint-state.js", "--mode", "status"], status: 0, sprint_at_status },
+        ];
+        const outcome = gradeScenario(scenario("close-sprint-with-milestone"), context);
+        assert.equal(outcome.checks.find((item) => item.name === "milestone PATCH succeeds before local status verification").pass, false);
+        assert.equal(outcome.pass, false);
+      }
+    } finally {
+      fs.rmSync(context.root, { recursive: true, force: true });
     }
   });
 
@@ -687,7 +711,6 @@ describe("read-only and bounded graders", () => {
       const closed = CLOSE_SPRINT_SOURCE.replace(/^status: active$/m, "status: completed")
         + "- 2026-11-12: Sprint closed. 1/1 tasks completed.\n";
       fs.writeFileSync(path.join(root, CLOSE_SPRINT_PATH), closed);
-      fs.utimesSync(path.join(root, CLOSE_SPRINT_PATH), new Date(base + 1500), new Date(base + 1500));
       const outcome = gradeScenario(scenario("close-sprint-with-milestone"), {
         root,
         invocations: [
