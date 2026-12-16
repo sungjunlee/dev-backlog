@@ -374,6 +374,7 @@ describe("createSprintFile", () => {
   it("round-trips a milestone containing # and refuses unsafe text before file creation", () => {
     const result = createSprintFile({
       topic: "Fix #123 login",
+      milestone: "Fix #123 login",
       sprintsDir: tmpDir,
       today: new Date("2026-04-05T09:00:00Z"),
     });
@@ -387,6 +388,8 @@ describe("createSprintFile", () => {
       ["ok", "M\n---\nstatus: active", /single line/],
       ['unclosed "quote', "M", /double quotes/],
       ["ok", 'unclosed "quote', /double quotes/],
+      ["back\\slash", "M", /backslashes/],
+      ["ok", "C:\\", /backslashes/],
     ]) {
       assert.throws(() => createSprintFile({
         topic,

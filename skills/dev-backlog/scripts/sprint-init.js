@@ -85,13 +85,17 @@ function buildComponentFrontmatterLine(component) {
 }
 
 // Milestone and topic must stay single-line and round-trip through the quoted
-// frontmatter scalar (no newlines or double quotes).
+// frontmatter scalar (no newlines, double quotes, or backslashes; the parser
+// treats a backslash in double quotes as escaping the next character).
 function validateSprintText(label, value) {
   if (typeof value !== "string" || /[\r\n]/.test(value)) {
     throw new Error(`${label} must be a single line (no newline characters).`);
   }
   if (value.includes('"')) {
     throw new Error(`${label} must not contain double quotes; got ${JSON.stringify(value)}`);
+  }
+  if (value.includes("\\")) {
+    throw new Error(`${label} must not contain backslashes; got ${JSON.stringify(value)}`);
   }
 }
 
