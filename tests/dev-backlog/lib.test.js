@@ -176,6 +176,22 @@ describe("parseSimpleYaml", () => {
     assert.deepEqual(parseSimpleYaml(""), {});
   });
 
+  it("handles CRLF input, full-line comments, and tab-separated comments", () => {
+    const parsed = parseSimpleYaml([
+      "# full-line comment: ignored",
+      "  ",
+      "status: active\t# tab separation",
+      'scope: ["src/auth/**", "src/authz/**"]',
+      "count: 0",
+      "",
+    ].join("\r\n"));
+    assert.deepEqual(parsed, {
+      status: "active",
+      scope: ["src/auth/**", "src/authz/**"],
+      count: 0,
+    });
+  });
+
   it("parses nested mappings, scalar literals, and empty inline arrays", () => {
     const parsed = parseSimpleYaml([
       "enabled: true",

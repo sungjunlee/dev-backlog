@@ -7,6 +7,9 @@ const { spawnSync } = require("node:child_process");
 const SKILL_SCRIPTS = path.resolve(__dirname, "../../skills/dev-backlog/scripts");
 const {
   readSprintState,
+  parseFrontmatter,
+  isActiveSprint,
+  findActiveSprintFiles,
   parsePlanItem,
   parseSprintContent,
   parseArgs,
@@ -317,6 +320,43 @@ started: 2026-07-01
     assert.equal(result.stdout, "");
     assert.match(result.stderr, new RegExp(`${sprintPath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:7`));
     assert.match(result.stderr, /correct the source Plan/i);
+  });
+});
+
+describe("frontmatter and sprint discovery", () => {
+  it("parses CRLF frontmatter and treats missing or unterminated blocks as empty", () => {
+    assert.deepEqual(
+      parseFrontmatter('---\r\nstatus: active\r\ncomponent: "auth"\r\n---\r\n\r\n## Plan\r\n'),
+      { status: "active", component: "auth" }
+    );
+    assert.deepEqual(parseFrontmatter("status: active\n"), {});
+    assert.deepEqual(parseFrontmatter("---\nstatus: active\n"), {});
+    assert.equal(isActiveSprint("---\r\nstatus: active \r\n---\r\n"), true);
+    assert.equal(isActiveSprint("---\nstatus: completed\n---\n"), false);
+    assert.equal(isActiveSprint("status: active\n"), false);
+  });
+
+  it("filters ENOENT stat failures but propagates other discovery errors", () => {
+    const deps = {
+      existsSync: () => true,
+      readdirSync: () => ["2026-04-active.md", "notes.txt"],
+    };
+    assert.deepEqual(findActiveSprintFiles("sprints", {
+      ...deps,
+      statSync: () => {
+        const error = new Error("gone");
+        error.code = "ENOENT";
+        throw error;
+      },
+    }), []);
+    assert.throws(() => findActiveSprintFiles("sprints", {
+      ...deps,
+      statSync: () => {
+        const error = new Error("denied");
+        error.code = "EACCES";
+        throw error;
+      },
+    }), /denied/);
   });
 });
 
