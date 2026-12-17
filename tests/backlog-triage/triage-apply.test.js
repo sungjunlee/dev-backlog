@@ -17,6 +17,13 @@ const {
   resolveLogPath,
   readApplyLog,
   execute,
+  parseGhLabels,
+  extractCommandArrays,
+  trimStderr,
+  formatRevisitComment,
+  formatDuplicateComment,
+  formatGhCommand,
+  resolveReportDate,
 } = require(path.join(SKILL_SCRIPTS, "triage-apply.js"));
 
 function makeReport() {
@@ -77,6 +84,11 @@ describe("parseArgs", () => {
 
   it("fails on missing report paths", () => {
     assert.match(parseArgs([]).error, /report/i);
+  });
+
+  it("rejects unknown flags and a second positional report path", () => {
+    assert.match(parseArgs(["report.md", "--bogus"]).error, /Unknown argument: --bogus/);
+    assert.match(parseArgs(["one.md", "two.md"]).error, /Expected exactly one report path/);
   });
 });
 
@@ -364,7 +376,58 @@ describe("dedupActions", () => {
   });
 });
 
+describe("triage-apply helpers", () => {
+  it("parses gh labels, extracts command arrays, trims stderr, and formats comments and dates", () => {
+    assert.deepEqual(
+      parseGhLabels(JSON.stringify({
+        labels: ["priority:high", { name: "type:bug" }, null, { name: "" }, 42],
+      })),
+      ["priority:high", "type:bug"]
+    );
+    assert.throws(() => parseGhLabels("{"), /Failed to parse gh issue view JSON/);
+    assert.throws(
+      () => parseGhLabels(JSON.stringify({ labels: "high" })),
+      /Malformed gh issue view response/
+    );
+
+    assert.deepEqual(extractCommandArrays(["issue", "close", "1"]), [["issue", "close", "1"]]);
+    assert.deepEqual(
+      extractCommandArrays([["issue", "view", "1"], ["bad", 2], "x", ["issue", "edit"]]),
+      [["issue", "view", "1"], ["issue", "edit"]]
+    );
+    assert.deepEqual(extractCommandArrays("not-an-array"), []);
+
+    assert.equal(trimStderr(`  ${"x".repeat(520)}  `), "x".repeat(500));
+    assert.equal(trimStderr(null), "");
+
+    assert.equal(formatRevisitComment("  needs owner  "), "triage: revisit — needs owner");
+    assert.equal(formatDuplicateComment(" #7 ", "  "), "Duplicate of #7.");
+    assert.equal(formatDuplicateComment("#7", "same cause"), "Duplicate of #7. same cause");
+    assert.equal(
+      formatGhCommand(["issue", "close", "103", "-r", "not planned"]),
+      "gh issue close 103 -r 'not planned'"
+    );
+    assert.equal(
+      formatGhCommand(["issue", "comment", "7", "-b", "owner's note"]),
+      "gh issue comment 7 -b 'owner'\"'\"'s note'"
+    );
+
+    assert.equal(
+      resolveReportDate({ generated: "2026-04-18" }, "2026-12-31T23:59:59.000Z"),
+      "2026-04-18"
+    );
+    assert.equal(
+      resolveReportDate({ generated: " 2026-04-18T01:30:00Z\n" }, "2026-12-31T23:59:59.000Z"),
+      "2026-04-18"
+    );
+  });
+});
+
 describe("toGhCommands", () => {
+  it("skips a priority edit when the target label is already the only priority label", () => {
+    assert.deepEqual(buildPriorityEditCommand(101, "high", ["priority:high", "type:feature"]), []);
+  });
+
   it("renders the MVP gh argv for every supported verb", () => {
     assert.deepEqual(
       toGhCommands({ verb: "close", issueNumber: 104, args: { reason: "stale cleanup" } }),

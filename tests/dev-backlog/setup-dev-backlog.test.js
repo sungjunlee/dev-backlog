@@ -194,6 +194,26 @@ describe("bounded legacy migration", () => {
     assert.equal(fs.readFileSync(path.join(source, "config.yml"), "utf8"), "config bytes\n");
   });
 
+  it("treats triage-config.yml as a skill marker and migrates the triage tree", async (t) => {
+    const cwd = root(t);
+    const source = path.join(cwd, "backlog");
+    fs.mkdirSync(path.join(source, "triage"), { recursive: true });
+    fs.writeFileSync(path.join(source, "triage", "queue.md"), "queue\n");
+    fs.writeFileSync(path.join(source, "config.yml"), "config\n");
+    fs.writeFileSync(path.join(source, "triage-config.yml"), "triage config\n");
+    fs.writeFileSync(path.join(source, "tasks.md"), "keep\n");
+
+    const result = await runSetup({ cwd, migrateLegacy: true });
+
+    assert.equal(result.migrated, true);
+    assert.deepEqual(result.moved, ["config.yml", "triage", "triage-config.yml"]);
+    assert.equal(fs.readFileSync(path.join(cwd, ".dev-backlog", "triage", "queue.md"), "utf8"), "queue\n");
+    assert.equal(fs.readFileSync(path.join(cwd, ".dev-backlog", "triage-config.yml"), "utf8"), "triage config\n");
+    assert.equal(fs.existsSync(path.join(source, "triage")), false);
+    assert.equal(fs.readFileSync(path.join(source, "tasks.md"), "utf8"), "keep\n");
+    assert.deepEqual(leftoverSkillFiles(cwd), []);
+  });
+
   it("refuses regular-file destinations and wrong-kind legacy entries before any effect", async (t) => {
     const fileDestCwd = root(t);
     fs.writeFileSync(path.join(fileDestCwd, ".dev-backlog"), "destination bytes\n");
