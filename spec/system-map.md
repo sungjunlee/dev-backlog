@@ -40,7 +40,7 @@ Retrieval/memory is not a product surface (#350 no-go).
 
 ## Storage And External Systems
 
-- Task authority — selected by `.dev-backlog/.tracker` when present, `github` when the file is absent: GitHub Issues (`gh`), the Backlog.md CLI, or GitLab (`glab`, documented, unverified); sole task authority, read by the session, never by a script.
+- Task authority — selected by `.dev-backlog/.tracker` when present, `github` when the file is absent: GitHub Issues (`gh`), the Backlog.md CLI, or GitLab (`glab`, documented, unverified); sole task authority, read by the session (and by `triage-apply --apply` only to enforce its GitHub-only guard).
 - `.dev-backlog/sprints/` — admitted execution state; completed sprints are disposable; delete them freely, the record is the Issue/epic/PR.
 - `spec/*` — durable direction when present.
 - `.dev-backlog/.tracker` — one line naming a Task Authority table row (`github`, `backlog` or its legacy spelling `files`, `gitlab`); only an absent file defaults to `github`, and a present file that is empty, blank, unreadable, or names no row stops the session; scripts keep no allow-list of authority names; `triage-apply` runs only when the file is absent or names `github`, and otherwise stops before any `gh` call or apply-log write; no adapter code: the `files` adapter stays parked at `v0.11.0`, the GitLab adapter at `a8ddb7d`.
