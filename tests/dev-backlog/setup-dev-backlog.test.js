@@ -193,4 +193,65 @@ describe("bounded legacy migration", () => {
     assert.equal(fs.readFileSync(path.join(cwd, ".dev-backlog/config.yml"), "utf8"), "config bytes\n");
     assert.equal(fs.readFileSync(path.join(source, "config.yml"), "utf8"), "config bytes\n");
   });
+
+  it("refuses regular-file destinations and wrong-kind legacy entries before any effect", async (t) => {
+    const fileDestCwd = root(t);
+    fs.writeFileSync(path.join(fileDestCwd, ".dev-backlog"), "destination bytes\n");
+    fs.mkdirSync(path.join(fileDestCwd, "backlog", "sprints"), { recursive: true });
+    fs.writeFileSync(path.join(fileDestCwd, "backlog", "sprints", "keep.md"), "keep\n");
+    const fileDestBefore = snapshot(fileDestCwd);
+    await assert.rejects(
+      runSetup({ cwd: fileDestCwd, migrateLegacy: true }),
+      /Refusing unsafe backlog path/,
+    );
+    assert.deepEqual(snapshot(fileDestCwd), fileDestBefore);
+
+    const wrongKindCwd = root(t);
+    fs.mkdirSync(path.join(wrongKindCwd, "backlog"));
+    fs.writeFileSync(path.join(wrongKindCwd, "backlog", "sprints"), "not a directory\n");
+    const wrongKindBefore = snapshot(wrongKindCwd);
+    await assert.rejects(
+      runSetup({ cwd: wrongKindCwd, migrateLegacy: true }),
+      /Refusing unsafe legacy migration path.*must be a real directory/,
+    );
+    assert.deepEqual(snapshot(wrongKindCwd), wrongKindBefore);
+  });
+
+  it("refuses symlinked legacy sources and irregular nested paths without leftovers", async (t) => {
+    const sourceCwd = root(t);
+    const outsideSource = root(t, "setup-source-outside-");
+    fs.mkdirSync(path.join(outsideSource, "sprints"));
+    fs.writeFileSync(path.join(outsideSource, "sprints", "keep.md"), "keep\n");
+    try {
+      fs.symlinkSync(outsideSource, path.join(sourceCwd, "backlog"), "dir");
+    } catch (error) {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        t.skip("Windows symlink privilege unavailable");
+        return;
+      }
+      throw error;
+    }
+    const sourceBefore = snapshot(sourceCwd);
+    await assert.rejects(
+      runSetup({ cwd: sourceCwd, migrateLegacy: true }),
+      /Refusing unsafe legacy backlog path/,
+    );
+    assert.deepEqual(snapshot(sourceCwd), sourceBefore);
+
+    const nestedCwd = root(t);
+    const outsideNested = root(t, "setup-nested-outside-");
+    fs.mkdirSync(path.join(nestedCwd, "backlog", "sprints"), { recursive: true });
+    fs.writeFileSync(path.join(outsideNested, "outside.md"), "outside\n");
+    fs.symlinkSync(
+      path.join(outsideNested, "outside.md"),
+      path.join(nestedCwd, "backlog", "sprints", "link.md"),
+    );
+    const nestedBefore = snapshot(nestedCwd);
+    await assert.rejects(
+      runSetup({ cwd: nestedCwd, migrateLegacy: true }),
+      /Refusing irregular legacy migration path/,
+    );
+    assert.deepEqual(snapshot(nestedCwd), nestedBefore);
+    assert.equal(fs.existsSync(path.join(nestedCwd, ".dev-backlog")), false);
+  });
 });

@@ -137,6 +137,23 @@ describe("runDoctor", () => {
     fs.rmSync(repoRoot, { recursive: true, force: true });
   });
 
+  it("passes a repository with no sprint files yet", () => {
+    const report = runDoctor({ repoRoot });
+
+    assert.equal(report.exit_hint, "pass");
+    assert.equal(exitCodeFor(report), 0);
+    assert.deepEqual(report.checks.map((item) => item.name), [
+      "active_sprint",
+      "sprint_shape",
+      "in_flight_trace",
+    ]);
+    assert.equal(check(report, "active_sprint").status, "pass");
+    assert.match(check(report, "active_sprint").detail.summary, /No sprint files found/);
+    assert.equal(check(report, "sprint_shape").status, "pass");
+    assert.match(check(report, "sprint_shape").detail.summary, /Skipped sprint shape/);
+    assert.equal(check(report, "in_flight_trace").status, "pass");
+  });
+
   it("passes a clean fixture and emits stable JSON check families", () => {
     seedCleanRepo(repoRoot);
 

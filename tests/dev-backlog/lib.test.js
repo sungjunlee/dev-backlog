@@ -5,6 +5,8 @@ const SKILL_SCRIPTS = path.resolve(__dirname, "../../skills/dev-backlog/scripts"
 const {
   slugify,
   scopesOverlap,
+  sprintScopeKey,
+  normalizeScopePrefix,
   parseSimpleYaml,
   parseIssueRef,
   parsePlanCheckbox,
@@ -173,6 +175,30 @@ describe("parseSimpleYaml", () => {
     assert.deepEqual(parseSimpleYaml("not valid yaml: [\n"), {});
     assert.deepEqual(parseSimpleYaml(""), {});
   });
+
+  it("parses nested mappings, scalar literals, and empty inline arrays", () => {
+    const parsed = parseSimpleYaml([
+      "enabled: true",
+      "disabled: false",
+      "count: -3",
+      "ratio: 0.5",
+      "items: []",
+      "nested:",
+      "  status: active",
+      "  scope: [src, tests]",
+      "component: REAL",
+      "",
+    ].join("\n"));
+    assert.deepEqual(parsed, {
+      enabled: true,
+      disabled: false,
+      count: -3,
+      ratio: 0.5,
+      items: [],
+      nested: { status: "active", scope: ["src", "tests"] },
+      component: "REAL",
+    });
+  });
 });
 
 describe("scopesOverlap", () => {
@@ -191,5 +217,38 @@ describe("scopesOverlap", () => {
     assert.equal(scopesOverlap({ component: "auth" }, { scope: ["src/auth/**"] }), false);
     assert.equal(scopesOverlap({}, {}), false);
     assert.equal(scopesOverlap({ component: "auth" }, {}), false);
+  });
+
+  it("classifies scope keys and normalizes supported prefixes while rejecting unsafe forms", () => {
+    assert.equal(normalizeScopePrefix("src/auth"), "src/auth");
+    assert.equal(normalizeScopePrefix("src/auth/"), "src/auth");
+    assert.equal(normalizeScopePrefix("src/auth/*"), "src/auth");
+    assert.equal(normalizeScopePrefix("src/auth/**"), "src/auth");
+    for (const bad of [
+      "", "/", "/src/auth", "src/../auth", "src/./auth", "src//auth",
+      "src/**/*.ts", "src/auth*", "src\\auth", "src, auth", "src\n",
+      "src/auth/**/x", null,
+    ]) {
+      assert.equal(normalizeScopePrefix(bad), null, JSON.stringify(bad));
+    }
+
+    assert.deepEqual(sprintScopeKey({ component: " auth " }), { kind: "component", value: "auth" });
+    assert.deepEqual(
+      sprintScopeKey({ component: "auth", scope: ["src/auth/**"] }),
+      { kind: "component", value: "auth", unknown: true },
+    );
+    assert.deepEqual(
+      sprintScopeKey({ scope: ["src/auth/**"] }),
+      { kind: "scope", globs: ["src/auth/**"], unknown: false },
+    );
+    assert.deepEqual(
+      sprintScopeKey({ scope: ["src/**/*.ts", "src/auth/**"] }),
+      { kind: "scope", globs: ["src/auth/**"], unknown: true },
+    );
+    assert.deepEqual(sprintScopeKey({ scope: ["src/**/*.ts"] }), { kind: "unknown" });
+    assert.deepEqual(sprintScopeKey({ scope: [] }), { kind: "none" });
+    assert.deepEqual(sprintScopeKey({ component: 42 }), { kind: "unknown" });
+    assert.equal(scopesOverlap({ component: " auth " }, { component: "auth" }), true);
+    assert.equal(scopesOverlap({ scope: ["src/auth/"] }, { scope: ["src/auth/**"] }), true);
   });
 });
