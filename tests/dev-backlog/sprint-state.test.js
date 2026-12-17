@@ -138,6 +138,27 @@ Expose actor-readable execution state.
     );
   });
 
+  it("breaks equal started dates by path and trims component selectors", () => {
+    writeFile(
+      path.join(backlogDir, "sprints", "b.md"),
+      '---\nstatus: active\nstarted: 2026-07-01\ncomponent: " auth "\n---\n'
+    );
+    writeFile(
+      path.join(backlogDir, "sprints", "a.md"),
+      '---\nstatus: active\nstarted: 2026-07-01\ncomponent: "billing"\n---\n'
+    );
+
+    const state = readSprintState({ backlogDir });
+    assert.deepEqual(
+      state.active_sprints.map((record) => path.basename(record.path)),
+      ["a.md", "b.md"]
+    );
+
+    const byComponent = readSprintState({ backlogDir, track: "auth" });
+    assert.equal(byComponent.active_sprints.length, 1);
+    assert.equal(path.basename(byComponent.active_sprints[0].path), "b.md");
+  });
+
   it("returns a portfolio for two scopeless active tracks (cannot prove overlap)", () => {
     writeFile(path.join(backlogDir, "sprints", "a.md"), "---\nstatus: active\n---\n");
     writeFile(path.join(backlogDir, "sprints", "b.md"), "---\nstatus: active\n---\n");

@@ -274,6 +274,57 @@ describe("parseReport", () => {
   });
 });
 
+describe("readApplyLog", () => {
+  it("fails on malformed logs and ignores incomplete applied entries", () => {
+    assert.throws(
+      () => readApplyLog("apply.log", () => "not-json\n"),
+      /Malformed apply log at apply\.log: line 1 is not valid JSON/,
+    );
+    assert.throws(
+      () => readApplyLog("apply.log", () => {
+        const error = new Error("permission denied");
+        error.code = "EACCES";
+        throw error;
+      }),
+      /Failed to read apply log at apply\.log: permission denied/,
+    );
+    assert.deepEqual(
+      readApplyLog("apply.log", () => {
+        const error = new Error("missing");
+        error.code = "ENOENT";
+        throw error;
+      }),
+      { entries: [], appliedCommandsByAction: new Map() },
+    );
+
+    const raw = [
+      JSON.stringify({ result: "skipped", verb: "close", issue: 1 }),
+      JSON.stringify({
+        result: "applied",
+        verb: "close",
+        issue: "2",
+        args: { reason: "wrong type" },
+        gh_argv: [["issue", "close", "2"]],
+      }),
+      JSON.stringify({
+        result: "applied",
+        verb: "close",
+        issue: 3,
+        args: { reason: "stale" },
+        gh_argv: [["issue", "comment", "3", "-b", "stale"]],
+      }),
+    ].join("\n");
+    const parsed = readApplyLog("apply.log", () => raw);
+    assert.equal(parsed.entries.length, 3);
+    assert.equal(parsed.appliedCommandsByAction.size, 1);
+    const commandSet = [...parsed.appliedCommandsByAction.values()][0];
+    assert.deepEqual(
+      [...commandSet],
+      [JSON.stringify(["issue", "comment", "3", "-b", "stale"])],
+    );
+  });
+});
+
 describe("dedupActions", () => {
   it("keeps one normalized action for each checklist proposal", () => {
     const parsed = parseReport(makeReport());
