@@ -35,6 +35,11 @@ with one line:
 mkdir -p .dev-backlog && printf 'backlog\n' > .dev-backlog/.tracker   # or: gitlab
 ```
 
+If the repository still has the legacy `backlog/` skill layout, run
+`setup-dev-backlog.js --migrate-legacy` (below) before creating this `.tracker`
+file; if `.dev-backlog/` already exists, the migration skips with
+`destination-exists`.
+
 GitLab is documented but not measured. Gitea is unverified and is not a Task
 Authority option: no maintainer-authorized Gitea target has been exercised for
 issue read, create, and close.
