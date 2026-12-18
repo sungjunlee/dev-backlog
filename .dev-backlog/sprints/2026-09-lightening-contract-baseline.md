@@ -31,7 +31,7 @@ The lean contract is ratified, observed guard defects are fixed, and surviving g
 - First batch: the spec amendment draft and independent triage bug fix may proceed together. Publishing the plan did not approve a spec diff.
 - The active sprint file is committed to main; delegates branch from main and must not create a duplicate sprint.
 - S1 is the sole checkout writer. S2/S3 remain read-only until verified S1 integration and lifecycle completion; a local implementation or idle chat does not release that dependency.
-- Spec rev 21 leads the runtime until #496–#502 land (see `_context.md`): execute from SKILL.md and the scripts; grade this sprint's work against `spec/*`.
+- Spec rev 21 led the runtime until #496–#502 landed (all completed via PRs #507–#513; PR mapping in this file's Plan and `planned/2026-09-lightening-runtime-retirement.md`, `planned/2026-09-lightening-concise-native.md`).
 - `triage-apply` preflight now rejects, before any write: non-positive or unsafe issue numbers, loose `key=value` grammar or repeated keys, NUL or >16,000-byte values, a second priority / milestone / closing action per issue; legacy `name=` is keyed as `milestone=`. #502 builds the checklist-only rule on this.
 - #494 is approved and merged (`e449f78`); any further `spec/*` change needs a new exact-text approval.
 

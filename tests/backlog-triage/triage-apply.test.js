@@ -509,6 +509,36 @@ describe("execute", () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
+  it("never executes or logs the unknown priority placeholder for applied set-priority", () => {
+    fs.writeFileSync(reportPath, acceptedReport(
+      '<!-- triage:set-priority #101 value=high reason="theme auth hot" -->'
+    ));
+    const calls = [];
+    const result = execute([reportPath, "--apply", "--yes"], {
+      cwd: repoRoot,
+      runGh: (argv) => {
+        calls.push(argv);
+        if (argv[0] === "issue" && argv[1] === "view") {
+          return {
+            status: 0,
+            stdout: JSON.stringify({ labels: [{ name: "priority:medium" }, { name: "type:feature" }] }),
+            stderr: "",
+          };
+        }
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    });
+
+    assert.equal(result.exitCode, 0);
+    assert.deepEqual(calls, [
+      ["issue", "view", "101", "--json", "labels"],
+      ["issue", "edit", "101", "--add-label", "priority:high", "--remove-label", "priority:medium"],
+    ]);
+    assert.doesNotMatch(JSON.stringify(calls), /priority:<existing-if-any>/);
+    const logText = fs.readFileSync(resolveLogPath("2026-04-18", repoRoot), "utf-8");
+    assert.doesNotMatch(logText, /priority:<existing-if-any>/);
+  });
+
   it("runs dry-run without invoking gh and emits pseudo commands", () => {
     const binDir = path.join(tempDir, "bin");
     fs.mkdirSync(binDir, { recursive: true });
