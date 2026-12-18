@@ -49,8 +49,11 @@ emits `objectives:`. Older `objectives: []` / `component: ""` values stay
 valid.
 
 Order Plan items into parallel-safe batches. An empty `## Plan` is valid until
-issues are selected; every nonblank, non-heading Plan line must parse as a
-task item.
+issues are selected. Inside `## Plan`, only blank lines, `### ` batch headings
+(such as `### Batch 1 - DB + seed`), and task rows are accepted; every other
+nonblank line — including a `####` subheading — must parse as a task item
+(`- [ ]`/`[~]`/`[x] #N …`) or state validation fails. A `## ` heading ends the
+Plan section.
 
 ## .dev-backlog/.tracker
 
@@ -123,7 +126,9 @@ copy, then removes only those sources. A copy or publish failure leaves every
 original in place; a later removal failure leaves the complete destination copy
 from which any removed original can be recovered. It never reads `.tracker`.
 The removed `--tracker` and
-`--non-interactive` flags are errors.
+`--non-interactive` flags are errors. Adding `--json` prints the result
+(`action`, `migrated`, and either `reason` or `from`/`to`/`moved`) as JSON
+instead of the one-line human message; `--help`/`-h` prints usage.
 
 If `.dev-backlog/` already exists, migration skips (`destination-exists`) and
 does not retry: leftover skill names stay byte-identical under `backlog/`. They

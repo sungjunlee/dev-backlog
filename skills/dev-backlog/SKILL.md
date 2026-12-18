@@ -74,7 +74,7 @@ Each active sprint file (one per track) in `.dev-backlog/sprints/YYYY-MM-<topic>
 | `component: "slug"` | Free track-scope string; by convention a `spec/capabilities.md` heading | Optional; compared by `scopesOverlap`. |
 | `scope: ["dir/**"]` | Directory-prefix track scope when no component axis fits (one axis per track) | Optional; `sprint-init.js --scope` accepts `dir`, `dir/`, `dir/*`, or `dir/**`, never inferred. |
 | `## Goal` | Sprint-level success statement | One sentence describing done state. |
-| `## Plan` | Ordered batches with normalized task refs | Every planned task has a checkbox and a complete `#N` ref. |
+| `## Plan` | Ordered batches with normalized task refs; only `### ` batch headings, blank lines, and checkbox rows are valid | Every planned task has a checkbox and a complete `#N` ref. |
 | `## Running Context` | Decisions/gotchas affecting later tasks | Updated when work reveals reusable context. |
 | `## Progress` | Timestamped execution log | Updated at session/batch boundaries. |
 
@@ -94,7 +94,7 @@ everything else yourself.
 ### Orient
 
 Goal: know where execution stands and what comes next.
-Rail: `node scripts/sprint-state.js --mode status [--format text] [--track slug]` and `node scripts/sprint-state.js --mode next [--format text] [--track slug]` expose schema-3 `active_sprints[]`; each track carries its `latest_progress`, `next_batch`, and `in_flight`. JSON is the default recovery surface and `--format text` is the readable view. `_context.md` and the active sprint file are the durable picture. An invalid active Plan fails with its source file and line; correct that Plan before recovery.
+Rail: `node scripts/sprint-state.js --mode status [--format text] [--track slug]` and `node scripts/sprint-state.js --mode next [--format text] [--track slug]` expose schema-3 `active_sprints[]`; each track carries its `latest_progress`, `next_batch`, and `in_flight`. JSON is the default recovery surface (`--json` is accepted as an alias for the default) and `--format text` is the readable view. `_context.md` and the active sprint file are the durable picture. An invalid active Plan fails with its source file and line; correct that Plan before recovery.
 Done when, before acting, you report all of: the next live Issue; the latest recorded Progress entry or its absence (`latest_progress` empty); the rail's `next_batch` (the first `[ ]` item's batch, or every `[ ]` item when the Plan has no batch headings — never an earlier `[~]`-only batch); and every in-flight item's `pointer` (report it as `unmoored` when it is null). Naming `next_batch` is selection only: `[ ]` is not `[~]` work, and selection is not dependency authorization.
 Recovery: name every in-flight PR/branch pointer (or `unmoored`) from the selected `active_sprints[]` track and any ownership recorded in the active sprint (unknown if absent); when the declared authority is unavailable, treat local orientation as last-recorded/provisional (the next live Issue stays unknown) and stop before dispatch, Plan mutation, execution, or AC/lifecycle claims.
 
@@ -153,9 +153,9 @@ Resolve scripts from the installed `dev-backlog` skill directory (the `scripts/`
 
 Core scripts:
 
-- `scripts/setup-dev-backlog.js --migrate-legacy` — explicit one-time migration of a legacy skill layout; not fresh setup.
-- `scripts/sprint-init.js` — create an active sprint file (`--milestone`, `--component` | `--scope`).
-- `scripts/sprint-state.js` — next/status JSON recovery state and text rendering; portfolio view for N disjoint tracks, `--track <slug>` for one.
+- `scripts/setup-dev-backlog.js --migrate-legacy [--json]` — explicit one-time migration of a legacy skill layout; not fresh setup. `--json` prints the migration result as JSON instead of the human line.
+- `scripts/sprint-init.js` — create an active sprint file (`--milestone`, `--component` | `--scope`); no `--json` or `--dry-run`.
+- `scripts/sprint-state.js` — next/status JSON recovery state and text rendering; portfolio view for N disjoint tracks, `--track <slug>` for one. JSON is the default format; `--json` is accepted as an alias that leaves the default JSON format in place, and `--format text` selects the readable view.
 - `scripts/backlog-doctor.js` — aggregate health checks; `--json` is the machine surface.
 
 ## References

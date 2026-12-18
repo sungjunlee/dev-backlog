@@ -119,6 +119,12 @@ The apply step in #65 is responsible for:
 - Logging and skipping unknown verbs
 - Avoiding duplicate mutations when re-run
 
+CLI surface: `triage-apply.js <report.md> [--apply] [--yes] [--json]`. Dry-run is
+the default; `--apply` requires `--yes` for non-interactive confirmation.
+`--json` emits one JSON object (`report`, `parsed`, `deduped`, `actions` with
+`gh_argv`/`result`, `skipped`, `apply_mode`) instead of the text render, while
+errors still print to stderr.
+
 ## Report Boundaries
 
 Prose sections carry recommendation evidence without anchors. `## Apply Checklist` is the only fixed heading, the only parsed section, and the only location for anchor+checkbox pairs. Each proposal appears once. Exact duplicate actions in the checklist are ambiguous and rejected; distinct actions for one issue remain valid subject to the conflict checks above.
