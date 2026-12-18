@@ -314,6 +314,38 @@ describe("createSprintFile", () => {
     assert.equal(invoke("nested", "src/auth/**").status, 0);
   });
 
+  it("derives the filename month from the UTC date across local timezone boundaries (TZ-08)", (t) => {
+    // 2026-12-31T18:00:00Z is 2027-01-01 03:00 in KST (UTC+9).
+    const today = new Date("2026-12-31T18:00:00Z");
+    const script = [
+      "const path = require('path');",
+      `const { createSprintFile } = require(${JSON.stringify(path.join(SKILL_SCRIPTS, "sprint-init.js"))});`,
+      "const result = createSprintFile({",
+      "  topic: 'boundary', milestone: 'M',",
+      `  sprintsDir: process.argv[1], today: new Date(${JSON.stringify(today.toISOString())}),`,
+      "});",
+      "process.stdout.write(JSON.stringify({",
+      "  sprintFile: path.basename(result.sprintFile),",
+      "  started: result.started,",
+      "  content: result.content,",
+      "}));",
+    ].join("\n");
+
+    for (const tz of ["UTC", "Asia/Seoul", "America/Los_Angeles"]) {
+      const dir = path.join(tmpDir, tz.replace("/", "-"));
+      const run = spawnSync(process.execPath, ["-e", script, dir], {
+        env: { ...process.env, TZ: tz },
+        encoding: "utf8",
+      });
+      assert.equal(run.status, 0, run.stderr);
+      const result = JSON.parse(run.stdout);
+      assert.equal(result.sprintFile, "2026-12-boundary.md", tz);
+      assert.equal(result.started, "2026-12-31", tz);
+      assert.equal(result.sprintFile.slice(0, 7), result.started.slice(0, 7), tz);
+      assert.match(result.content, /^started: 2026-12-31$/m, tz);
+    }
+  });
+
   it("writes sprint file and returns structured result", () => {
     const result = createSprintFile({
       topic: "auth-system",

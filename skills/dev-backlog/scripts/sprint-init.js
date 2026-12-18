@@ -217,8 +217,8 @@ function createSprintFile({
   }
   validateSprintDestination(sprintsDir);
 
-  const datePrefix = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
   const started = today.toISOString().slice(0, 10);
+  const datePrefix = started.slice(0, 7);
   const topicSlug = slugify(topic) || "sprint";
   const sprintFile = path.join(sprintsDir, `${datePrefix}-${topicSlug}.md`);
   const linkStat = lstatIfPresent(sprintFile);
