@@ -203,6 +203,54 @@ describe("parseSimpleYaml", () => {
     }
   });
 
+  it("tracks block and quoted scalar bodies under dangerous keys without leaking them", () => {
+    const parsed = parseSimpleYaml([
+      "status: active",
+      "constructor: |",
+      "  status: closed",
+      "  component: HIDDEN",
+      "__proto__: >-",
+      "  status: closed",
+      "prototype: 'first line",
+      "  status: closed",
+      "  last line'",
+      "nested:",
+      '  constructor: "first line',
+      "    status: closed",
+      '    last line"',
+      "  child: ok",
+      "component: REAL",
+      "",
+    ].join("\n"));
+    assert.deepEqual(parsed, {
+      status: "active",
+      nested: { child: "ok" },
+      component: "REAL",
+    });
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.equal(Object.hasOwn(parsed, key), false, key);
+    }
+  });
+
+  it("treats commented mapping headers under dangerous keys as discarded mappings", () => {
+    const parsed = parseSimpleYaml([
+      "status: active",
+      "constructor: # ignore nested mapping",
+      "  status: closed",
+      "  prototype:",
+      "    polluted: yes",
+      "__proto__: # ignore nested mapping",
+      "  component: HIDDEN",
+      "component: REAL",
+      "",
+    ].join("\n"));
+    assert.equal(Object.prototype.polluted, undefined);
+    assert.deepEqual(parsed, { status: "active", component: "REAL" });
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.equal(Object.hasOwn(parsed, key), false, key);
+    }
+  });
+
   it("parses quoted commas, escaped quotes, and trailing commas in inline arrays", () => {
     const parsed = parseSimpleYaml([
       'scope: ["src/a,b/**", \'src/c,d/**\', "escaped \\"quote, still\\"", plain,]',

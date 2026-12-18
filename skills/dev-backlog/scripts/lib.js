@@ -179,8 +179,17 @@ function parseSimpleYaml(raw) {
     }
 
     if (DANGEROUS_YAML_KEYS.has(key)) {
-      if (!rawValue.trim()) {
+      const value = stripYamlSeparationComment(rawValue).trim();
+      if (!value) {
         stack.push({ indent, value: {} });
+      } else if (isBlockScalarValue(rawValue)) {
+        physicalScalar = { kind: "block", indent };
+      } else {
+        const scalar = stripYamlSeparationComment(rawValue).trimStart();
+        const quote = scalar[0];
+        if ((quote === "'" || quote === '"') && !quotedScalarCloses(scalar, quote, 1)) {
+          physicalScalar = { kind: "quoted", quote };
+        }
       }
       continue;
     }

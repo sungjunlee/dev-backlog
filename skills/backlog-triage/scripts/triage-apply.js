@@ -165,8 +165,7 @@ function markdownSourceLines(text) {
 }
 
 function parseFrontmatterLines(lines) {
-  const firstLine = String(lines[0] ?? "").replace(/^\uFEFF/, "");
-  if (firstLine !== "---") return {};
+  if ((lines[0] ?? "") !== "---") return {};
 
   const endIndex = lines.indexOf("---", 1);
   if (endIndex === -1) {
