@@ -337,6 +337,15 @@ describe("frontmatter and sprint discovery", () => {
     assert.equal(isActiveSprint("status: active\n"), false);
   });
 
+  it("strips one leading UTF-8 BOM from frontmatter", () => {
+    const content = '\uFEFF---\nstatus: active\ncomponent: "auth"\n---\n\n## Plan\n- [ ] #1 Next\n';
+    assert.deepEqual(parseFrontmatter(content), {
+      status: "active",
+      component: "auth",
+    });
+    assert.equal(isActiveSprint(content), true);
+  });
+
   it("filters ENOENT stat failures but propagates other discovery errors", () => {
     const deps = {
       existsSync: () => true,

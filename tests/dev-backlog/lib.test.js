@@ -171,6 +171,101 @@ describe("parseSimpleYaml", () => {
     assert.equal(parsed.single, "it's");
   });
 
+  it("strips one leading UTF-8 BOM before parsing", () => {
+    assert.deepEqual(
+      parseSimpleYaml("\uFEFFstatus: active\ncomponent: auth\n"),
+      { status: "active", component: "auth" }
+    );
+  });
+
+  it("ignores prototype-polluting keys at root and nested levels", () => {
+    const parsed = parseSimpleYaml([
+      "safe: kept",
+      "__proto__:",
+      "  polluted: yes",
+      "constructor:",
+      "  prototype:",
+      "    polluted: yes",
+      "prototype:",
+      "  also_polluted: yes",
+      "nested:",
+      "  constructor:",
+      "    polluted: yes",
+      "  child: ok",
+      "",
+    ].join("\n"));
+    assert.equal(Object.prototype.polluted, undefined);
+    assert.equal(Object.prototype.also_polluted, undefined);
+    assert.equal(Object.getPrototypeOf(parsed), Object.prototype);
+    assert.deepEqual(parsed, { safe: "kept", nested: { child: "ok" } });
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.equal(Object.hasOwn(parsed, key), false, key);
+    }
+  });
+
+  it("tracks block and quoted scalar bodies under dangerous keys without leaking them", () => {
+    const parsed = parseSimpleYaml([
+      "status: active",
+      "constructor: |",
+      "  status: closed",
+      "  component: HIDDEN",
+      "__proto__: >-",
+      "  status: closed",
+      "prototype: 'first line",
+      "  status: closed",
+      "  last line'",
+      "nested:",
+      '  constructor: "first line',
+      "    status: closed",
+      '    last line"',
+      "  child: ok",
+      "component: REAL",
+      "",
+    ].join("\n"));
+    assert.deepEqual(parsed, {
+      status: "active",
+      nested: { child: "ok" },
+      component: "REAL",
+    });
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.equal(Object.hasOwn(parsed, key), false, key);
+    }
+  });
+
+  it("treats commented mapping headers under dangerous keys as discarded mappings", () => {
+    const parsed = parseSimpleYaml([
+      "status: active",
+      "constructor: # ignore nested mapping",
+      "  status: closed",
+      "  prototype:",
+      "    polluted: yes",
+      "__proto__: # ignore nested mapping",
+      "  component: HIDDEN",
+      "component: REAL",
+      "",
+    ].join("\n"));
+    assert.equal(Object.prototype.polluted, undefined);
+    assert.deepEqual(parsed, { status: "active", component: "REAL" });
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.equal(Object.hasOwn(parsed, key), false, key);
+    }
+  });
+
+  it("parses quoted commas, escaped quotes, and trailing commas in inline arrays", () => {
+    const parsed = parseSimpleYaml([
+      'scope: ["src/a,b/**", \'src/c,d/**\', "escaped \\"quote, still\\"", plain,]',
+      "single: ['it''s, fine', next]",
+      "",
+    ].join("\n"));
+    assert.deepEqual(parsed.scope, [
+      "src/a,b/**",
+      "src/c,d/**",
+      'escaped \\"quote, still\\"',
+      "plain",
+    ]);
+    assert.deepEqual(parsed.single, ["it's, fine", "next"]);
+  });
+
   it("handles malformed and empty input gracefully", () => {
     assert.deepEqual(parseSimpleYaml("not valid yaml: [\n"), {});
     assert.deepEqual(parseSimpleYaml(""), {});

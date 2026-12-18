@@ -8,6 +8,7 @@ const { writeGhFixture } = require("../fakes/fake-gh-fixture.js");
 const SKILL_SCRIPTS = path.resolve(__dirname, "../../skills/backlog-triage/scripts");
 const {
   parseArgs,
+  parseFrontmatter,
   parseReport,
   dedupActions,
   normalizeArgs,
@@ -159,6 +160,32 @@ describe("parseReport", () => {
       ].join("\n")),
       /each proposal must appear once.*lines 2, 4.*explicitly recheck/i
     );
+  });
+
+  it("normalizes one leading BOM consistently for metadata and Markdown parsing", () => {
+    const frontmatter = [
+      "---",
+      "generated: 2026-04-18",
+      "---",
+    ].join("\n");
+    assert.equal(parseFrontmatter(`\uFEFF${frontmatter}`).generated, "2026-04-18");
+    assert.deepEqual(parseFrontmatter(`\uFEFF\uFEFF${frontmatter}`), {});
+
+    const report = [
+      frontmatter,
+      "## Apply Checklist",
+      '<!-- triage:revisit #42 reason="valid" -->',
+      "- [x] Accept",
+      "",
+    ].join("\n");
+    const single = parseReport(`\uFEFF${report}`);
+    assert.equal(single.frontmatter.generated, "2026-04-18");
+    assert.equal(single.anchors.length, 1);
+    assert.equal(single.anchors[0].anchorLine, 5);
+
+    const double = parseReport(`\uFEFF\uFEFF${report}`);
+    assert.deepEqual(double.frontmatter, {});
+    assert.equal(double.anchors.length, 1);
   });
 
   it("does not enforce the retired dev-backlog AC-marker protocol", () => {

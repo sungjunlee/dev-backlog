@@ -161,11 +161,11 @@ function buildActionKey(action) {
 }
 
 function markdownSourceLines(text) {
-  return String(text || "").replace(/\r\n?/g, "\n").split("\n");
+  return String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
 }
 
 function parseFrontmatterLines(lines) {
-  if (lines[0] !== "---") return {};
+  if ((lines[0] ?? "") !== "---") return {};
 
   const endIndex = lines.indexOf("---", 1);
   if (endIndex === -1) {
