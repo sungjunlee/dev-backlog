@@ -14,6 +14,7 @@ const {
   parseSprintContent,
   parseArgs,
   extractSectionLines,
+  findUnparseablePlanLines,
   textReport,
 } = require(path.join(SKILL_SCRIPTS, "sprint-state.js"));
 
@@ -461,6 +462,66 @@ started: 2026-07-01
         content: `## Plan\n${plan}\n\n## Progress\n`,
       }), plan);
     }
+  });
+});
+
+describe("Plan heading contract (### only)", () => {
+  it("reports a #### subheading while accepting ### batch headings", () => {
+    const content = [
+      "---",
+      "status: active",
+      "---",
+      "",
+      "## Plan",
+      "### Batch 1",
+      "- [ ] #1 Todo",
+      "#### Subheading",
+      "  ",
+      "- [~] #2 In flight",
+      "- [x] #3 Done",
+      "",
+      "## Progress",
+      "### Not part of Plan",
+    ].join("\n");
+
+    assert.deepEqual(findUnparseablePlanLines(content), [
+      { line: "#### Subheading", line_number: 8, plan_line: 3 },
+    ]);
+    assert.throws(
+      () => parseSprintContent({ sprintPath: ".dev-backlog/sprints/bad-heading.md", content }),
+      (error) => error.code === "INVALID_ACTIVE_PLAN"
+        && error.message.includes(".dev-backlog/sprints/bad-heading.md:8")
+    );
+  });
+
+  it("accepts blank lines, checkbox rows, and ends at the next ## section", () => {
+    const content = [
+      "## Plan",
+      "",
+      "   ",
+      "- [ ] #1 Todo",
+      "- [~] #2 In flight",
+      "- [x] #3 Done",
+      "",
+      "### Batch 2",
+      "- [ ] #4 After heading",
+      "",
+      "## Running Context",
+      "#### Outside Plan",
+      "not a checkbox",
+    ].join("\n");
+
+    assert.deepEqual(findUnparseablePlanLines(content), []);
+  });
+
+  it("rejects non-blank, non-heading, non-checkbox lines in Plan", () => {
+    assert.deepEqual(
+      findUnparseablePlanLines("## Plan\n###Batch without space\n- plain bullet"),
+      [
+        { line: "###Batch without space", line_number: 2, plan_line: 1 },
+        { line: "- plain bullet", line_number: 3, plan_line: 2 },
+      ]
+    );
   });
 });
 
