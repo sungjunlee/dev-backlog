@@ -49,11 +49,13 @@ emits `objectives:`. Older `objectives: []` / `component: ""` values stay
 valid.
 
 Order Plan items into parallel-safe batches. An empty `## Plan` is valid until
-issues are selected. Inside `## Plan`, only blank lines, `### ` batch headings
-(such as `### Batch 1 - DB + seed`), and task rows are accepted; every other
-nonblank line — including a `####` subheading — must parse as a task item
-(`- [ ]`/`[~]`/`[x] #N …`) or state validation fails. A `## ` heading ends the
-Plan section.
+issues are selected. Inside `## Plan`, only blank lines, any non-empty `### `
+heading (`/^###\s+/`, such as `### Batch 1 - DB + seed` or `### Notes`), and
+task rows are accepted; only a `### Batch` heading (`/^### Batch/`) starts a
+batch. Every other nonblank line — including a `####` subheading — must parse
+as a task item (`- [ ] #N …`, `- [~] #N …`, or `- [x] #N …`, matching
+`^- \[( |~|x)\] #\d+`) or state validation fails. A `## ` heading ends the Plan
+section.
 
 ## .dev-backlog/.tracker
 

@@ -121,9 +121,10 @@ The apply step in #65 is responsible for:
 
 CLI surface: `triage-apply.js <report.md> [--apply] [--yes] [--json]`. Dry-run is
 the default; `--apply` requires `--yes` for non-interactive confirmation.
-`--json` emits one JSON object (`report`, `parsed`, `deduped`, `actions` with
-`gh_argv`/`result`, `skipped`, `apply_mode`) instead of the text render, while
-errors still print to stderr.
+`--json` emits one JSON object on success only (`report`, `parsed`, `deduped`,
+`actions` with `gh_argv`/`result`, `skipped` as an array of skipped-item
+objects `{verb, issueNumber, reason, result}`, `apply_mode`) instead of the
+text render; errors write to stderr without JSON.
 
 ## Report Boundaries
 
