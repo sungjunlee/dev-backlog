@@ -14,13 +14,13 @@ Redundant shell, setup, and compatibility surfaces are retired or explicitly bou
 ## Plan
 
 ### Batch 1
-- [ ] #498 Retire the shell runtime and sprint-close orchestration (estimate: L)
+- [x] #498 Retire the shell runtime and sprint-close orchestration (estimate: L) → PR #509 (merged)
 
 ### Batch 2
-- [ ] #499 Retire automatic legacy migration and setup ceremony (consumer-gated) (estimate: S (M if a consumer needs migration))
+- [x] #499 Retire automatic legacy migration and setup ceremony (consumer-gated) (estimate: S (M if a consumer needs migration)) → PR #510 (merged)
 
 ### Batch 3
-- [ ] #500 Sprint-state JSON v3 and one shared track reader for the doctor (estimate: M)
+- [x] #500 Sprint-state JSON v3 and one shared track reader for the doctor (estimate: M) → PR #511 (merged)
 
 ## Running Context
 - Task definition and acceptance criteria live on the linked GitHub issues; read them live before execution.

@@ -14,13 +14,13 @@ Concise skills and a single triage approval surface guide verified native-tool w
 ## Plan
 
 ### Batch 1
-- [ ] #501 Shorten the dev-backlog skill, references, and README (estimate: M)
+- [x] #501 Shorten the dev-backlog skill, references, and README (estimate: M) → PR #512 (merged)
 
 ### Batch 2
-- [ ] #502 One approval surface for the triage report and apply (estimate: M)
+- [x] #502 One approval surface for the triage report and apply (estimate: M) → PR #513 (merged)
 
 ### Batch 3
-- [ ] #503 Integrated actual-outcome conformance and native-tool verification (estimate: M-L)
+- [x] #503 Integrated actual-outcome conformance and native-tool verification (estimate: M-L) → PR #514 (merged)
 
 ## Running Context
 - Task definition and acceptance criteria live on the linked GitHub issues; read them live before execution.
