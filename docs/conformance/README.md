@@ -19,6 +19,18 @@ node tests/evals/outcome-conformance.js \
   --output docs/conformance/YYYY-MM-DD-outcome-before
 ```
 
+CLI flags override environment fallbacks where both exist:
+
+| Option | Flag | Environment fallback | Default |
+| --- | --- | --- | --- |
+| Model | `--model` | `CONFORMANCE_MODEL` | `gpt-6-astra` |
+| Reasoning effort | `--reasoning` | — | `low` |
+| Codex executable | `--codex` | `CODEX_BIN` | `codex` |
+| Backlog.md binary | `--backlog-bin` | `CONFORMANCE_BACKLOG_BIN` | `backlog` on `PATH` |
+
+`--backlog-bin` wins over `CONFORMANCE_BACKLOG_BIN`, which wins over a `PATH`
+lookup for `backlog`.
+
 Each scenario gets a clean workspace, the current local skills, and controlled
 authority executables. GitHub operations go only to the `gh` fake; the recorded
 `backlog` wrapper delegates one lifecycle scenario to the pinned real Backlog.md
