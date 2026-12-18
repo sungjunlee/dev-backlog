@@ -45,7 +45,45 @@ function stripQuotes(text) {
 function parseInlineArray(raw) {
   const inner = raw.slice(1, -1).trim();
   if (!inner) return [];
-  return inner.split(",").map((part) => stripQuotes(part.trim()));
+
+  const items = [];
+  let current = "";
+  let quote = null;
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index];
+    if (quote === "'") {
+      if (char === "'" && inner[index + 1] === "'") {
+        current += "''";
+        index += 1;
+      } else {
+        if (char === "'") quote = null;
+        current += char;
+      }
+      continue;
+    }
+    if (quote === '"') {
+      if (char === "\\" && index + 1 < inner.length) {
+        current += char + inner[index + 1];
+        index += 1;
+      } else {
+        if (char === '"') quote = null;
+        current += char;
+      }
+      continue;
+    }
+    if ((char === "'" || char === '"') && current.trim() === "") {
+      quote = char;
+      current += char;
+    } else if (char === ",") {
+      items.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  items.push(current.trim());
+  while (items.length > 0 && items[items.length - 1] === "") items.pop();
+  return items.map((part) => stripQuotes(part));
 }
 function stripYamlSeparationComment(raw) {
   let quote = null;
@@ -109,12 +147,15 @@ function quotedScalarCloses(text, quote, start = 0) {
   }
   return false;
 }
+const DANGEROUS_YAML_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
 function parseSimpleYaml(raw) {
+  const source = raw.replace(/^\uFEFF/, "");
   const root = {};
   const stack = [{ indent: -1, value: root }];
   let physicalScalar = null;
 
-  for (const line of raw.split(/\r?\n/)) {
+  for (const line of source.split(/\r?\n/)) {
     if (physicalScalar && physicalScalar.kind === "block") {
       if (!line.trim()) continue;
       const indent = line.match(/^\s*/)[0].length;
@@ -135,6 +176,13 @@ function parseSimpleYaml(raw) {
 
     while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
       stack.pop();
+    }
+
+    if (DANGEROUS_YAML_KEYS.has(key)) {
+      if (!rawValue.trim()) {
+        stack.push({ indent, value: {} });
+      }
+      continue;
     }
 
     const parent = stack[stack.length - 1].value;
