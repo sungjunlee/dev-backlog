@@ -1296,10 +1296,19 @@ function resolveReportDate(frontmatter, nowIso, explicitLogDate) {
   }
   const source = isPlainObject(frontmatter) ? frontmatter : {};
   for (const key of ["generated", "date"]) {
+    // Presence, not truthiness: a declared-but-blank date key must fail loud
+    // instead of falling through to the wall clock (which would move the apply
+    // log, and its rerun idempotence, across midnight).
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
     const raw = source[key];
-    if (raw === undefined || raw === null) continue;
-    const candidate = String(raw).trim();
-    if (!candidate) continue;
+    const candidate = raw === undefined || raw === null ? "" : String(raw).trim();
+    if (!candidate) {
+      throw new Error(
+        `Invalid report frontmatter ${key} date: value is empty. `
+        + "Expected YYYY-MM-DD or a valid ISO-8601 timestamp; "
+        + `remove the ${key} key or pass --log-date to choose the date explicitly.`
+      );
+    }
     const date = parseFrontmatterLogDate(candidate);
     if (!date) {
       throw new Error(

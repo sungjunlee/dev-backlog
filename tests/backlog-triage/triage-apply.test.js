@@ -503,6 +503,29 @@ describe("triage-apply helpers", () => {
         JSON.stringify(invalid)
       );
     }
+    for (const blank of [
+      { generated: "" },
+      { generated: "   " },
+      { date: "" },
+      { date: " \t " },
+      { generated: null },
+      { generated: undefined },
+      { generated: "", date: "2026-04-18" },
+    ]) {
+      assert.throws(
+        () => resolveReportDate(blank, "2026-12-31T23:59:59.000Z"),
+        /Invalid report frontmatter (generated|date) date: value is empty/,
+        JSON.stringify(blank)
+      );
+    }
+    assert.equal(
+      resolveReportDate({ generated: "" }, "2026-12-31T23:59:59.000Z", "2026-05-01"),
+      "2026-05-01"
+    );
+    assert.equal(
+      resolveReportDate({ title: "no date keys" }, "2026-04-18T23:30:00.000Z"),
+      "2026-04-18"
+    );
     assert.throws(
       () => resolveReportDate({}, "2026-12-31T23:59:59.000Z", "2026-04-18Tgarbage"),
       /Invalid --log-date/
@@ -732,6 +755,29 @@ describe("execute", () => {
     assert.match(result.error, /Invalid report frontmatter generated date: "2026-02-30"/);
     assert.deepEqual(effects, { provider: [], mkdir: 0, append: 0 });
   });
+
+  for (const [label, line, key] of [
+    ["empty generated:", "generated:", "generated"],
+    ["whitespace-only date:", "date:   ", "date"],
+  ]) {
+    it(`rejects a blank frontmatter date (${label}) before any provider or apply-log effect`, () => {
+      const { result, effects } = executeWithEffectSpies([
+        "---",
+        line,
+        "---",
+        "## Apply Checklist",
+        '<!-- triage:revisit #104 reason="needs owner" -->',
+        "- [x] Accept",
+      ]);
+
+      assert.equal(result.exitCode, 1);
+      assert.match(
+        result.error,
+        new RegExp(`Invalid report frontmatter ${key} date: value is empty`)
+      );
+      assert.deepEqual(effects, { provider: [], mkdir: 0, append: 0 });
+    });
+  }
 
   it("does not append duplicate skipped or already-applied outcomes on reruns", () => {
     fs.writeFileSync(reportPath, [
