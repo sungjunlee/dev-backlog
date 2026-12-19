@@ -163,6 +163,23 @@ Expose actor-readable execution state.
     assert.equal(path.basename(byComponent.active_sprints[0].path), "b.md");
   });
 
+  it("sorts active tracks without throwing when started is an empty mapping", () => {
+    writeFile(
+      path.join(backlogDir, "sprints", "empty.md"),
+      "---\nstatus: active\nstarted:\n---\n"
+    );
+    writeFile(
+      path.join(backlogDir, "sprints", "dated.md"),
+      '---\nstatus: active\nstarted: 2026-07-01\ncomponent: "auth"\n---\n'
+    );
+
+    const state = readSprintState({ backlogDir });
+    assert.deepEqual(
+      state.active_sprints.map((record) => path.basename(record.path)),
+      ["empty.md", "dated.md"]
+    );
+  });
+
   it("returns a portfolio for two scopeless active tracks (cannot prove overlap)", () => {
     writeFile(path.join(backlogDir, "sprints", "a.md"), "---\nstatus: active\n---\n");
     writeFile(path.join(backlogDir, "sprints", "b.md"), "---\nstatus: active\n---\n");

@@ -337,7 +337,48 @@ function hasOwn(object, key) {
   return object != null && Object.prototype.hasOwnProperty.call(object, key);
 }
 
-function parseSimpleYaml(raw) {
+function parseYamlKeyLine(line) {
+  const indent = line.match(/^\s*/)[0].length;
+  const content = line.slice(indent);
+  if (!content) return null;
+
+  if (content[0] === '"' || content[0] === "'") {
+    const quote = content[0];
+    let end = -1;
+    for (let index = 1; index < content.length; index += 1) {
+      const char = content[index];
+      if (quote === "'") {
+        if (char === "'") {
+          if (content[index + 1] === "'") index += 1;
+          else {
+            end = index;
+            break;
+          }
+        }
+      } else if (char === "\\" && index + 1 < content.length) {
+        index += 1;
+      } else if (char === '"') {
+        end = index;
+        break;
+      }
+    }
+    if (end === -1) return null;
+    const rest = content.slice(end + 1).match(/^[ \t]*:(.*)$/);
+    if (!rest) return null;
+    const key = stripQuotes(content.slice(0, end + 1));
+    if (!key) return null;
+    return { indent, key, rawValue: rest[1] || "" };
+  }
+
+  const match = content.match(/^([A-Za-z0-9_-]+)[ \t]*:(.*)$/);
+  if (!match) return null;
+  return { indent, key: match[1], rawValue: match[2] || "" };
+}
+
+function parseSimpleYaml(raw, {
+  forbiddenKeyError = (key) => `Forbidden YAML key "${key}" in frontmatter.`,
+  duplicateKeyError = (key) => `Duplicate YAML key "${key}" in frontmatter.`,
+} = {}) {
   const source = stripBom(raw);
   const root = Object.create(null);
   const stack = [{ indent: -1, value: root }];
@@ -355,15 +396,13 @@ function parseSimpleYaml(raw) {
     }
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
 
-    const match = line.match(/^(\s*)([A-Za-z0-9_-]+):(.*)$/);
-    if (!match) continue;
+    const parsedLine = parseYamlKeyLine(line);
+    if (!parsedLine) continue;
 
-    const indent = match[1].length;
-    const key = match[2];
-    const rawValue = match[3] || "";
+    const { indent, key, rawValue } = parsedLine;
 
     if (DANGEROUS_YAML_KEYS.has(key)) {
-      throw new Error(`Forbidden YAML key "${key}" in frontmatter.`);
+      throw new Error(forbiddenKeyError(key));
     }
 
     while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
@@ -372,9 +411,9 @@ function parseSimpleYaml(raw) {
 
     const parent = stack[stack.length - 1].value;
     if (hasOwn(parent, key)) {
-      throw new Error(`Duplicate YAML key "${key}" in frontmatter.`);
+      throw new Error(duplicateKeyError(key));
     }
-    if (!rawValue.trim()) {
+    if (!stripYamlSeparationComment(rawValue).trim()) {
       const child = Object.create(null);
       parent[key] = child;
       stack.push({ indent, value: child });

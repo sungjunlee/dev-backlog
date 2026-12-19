@@ -358,10 +358,15 @@ function sprintSlug(sprintPath) {
   return path.basename(sprintPath, ".md");
 }
 
+function startedValue(frontmatter) {
+  if (!hasOwn(frontmatter, "started")) return "";
+  return typeof frontmatter.started === "string" ? frontmatter.started : "";
+}
+
 // Ascending by frontmatter `started:` (D4), filename as a stable tiebreaker.
 function compareTrackRecords(a, b) {
-  const sa = hasOwn(a.frontmatter, "started") ? a.frontmatter.started || "" : "";
-  const sb = hasOwn(b.frontmatter, "started") ? b.frontmatter.started || "" : "";
+  const sa = startedValue(a.frontmatter);
+  const sb = startedValue(b.frontmatter);
   if (sa !== sb) return sa < sb ? -1 : 1;
   return a.path < b.path ? -1 : 1;
 }

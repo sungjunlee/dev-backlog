@@ -293,6 +293,61 @@ describe("parseSimpleYaml", () => {
     }
   });
 
+  it("treats commented mapping headers as nested mappings", () => {
+    const parsed = parseSimpleYaml([
+      "status: active",
+      "metadata: # historical information",
+      "  status: completed",
+      "",
+    ].join("\n"));
+    assert.deepEqual(plainMaps(parsed), {
+      status: "active",
+      metadata: { status: "completed" },
+    });
+  });
+
+  it("normalizes quoted keys and whitespace before colons for strict checks", () => {
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.throws(
+        () => parseSimpleYaml(`"${key}": value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        key
+      );
+      assert.throws(
+        () => parseSimpleYaml(`nested:\n  '${key}' : value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        `nested.${key}`
+      );
+      assert.throws(
+        () => parseSimpleYaml(`"${key}":\n  polluted: yes\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        `"${key}" mapping`
+      );
+    }
+    assert.throws(
+      () => parseSimpleYaml('status: active\n"status": completed\n'),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("status")
+    );
+    assert.throws(
+      () => parseSimpleYaml("status: active\nstatus : completed\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("status")
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        '"status": active',
+        "'component' : auth",
+        '"metadata": # comment',
+        '  "status": completed',
+        "",
+      ].join("\n"))),
+      {
+        status: "active",
+        component: "auth",
+        metadata: { status: "completed" },
+      }
+    );
+  });
+
   it("rejects duplicate keys within the same mapping level", () => {
     assert.throws(
       () => parseSimpleYaml("status: active\nstatus: completed\n"),

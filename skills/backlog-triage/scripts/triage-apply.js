@@ -3,7 +3,12 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("node:child_process");
-const { GH_EXEC_DEFAULTS, stripBom, withFileLock } = require("../../dev-backlog/scripts/lib.js");
+const {
+  GH_EXEC_DEFAULTS,
+  parseSimpleYaml,
+  stripBom,
+  withFileLock,
+} = require("../../dev-backlog/scripts/lib.js");
 const { ANCHOR_PATTERN, parseAnchor } = require("./anchor.js");
 
 const { DEFAULT_BACKLOG_DIR, defaultTriageDir } = require("../../dev-backlog/scripts/execution-root.js");
@@ -35,7 +40,6 @@ const SUPPORTED_VERBS = new Set([
   "set-priority",
   "assign-milestone",
 ]);
-const FORBIDDEN_FRONTMATTER_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const UNKNOWN_PRIORITY_PLACEHOLDER = "priority:<existing-if-any>";
 
 // The triage writer is intentionally the only shipped script that reads the
@@ -230,25 +234,10 @@ function parseFrontmatterLines(lines) {
     throw new Error("Malformed report: frontmatter block is missing its closing --- marker.");
   }
 
-  const frontmatter = Object.create(null);
-  for (let index = 1; index < endIndex; index += 1) {
-    const line = lines[index];
-    const separatorIndex = line.indexOf(":");
-    if (separatorIndex === -1) continue;
-
-    const key = line.slice(0, separatorIndex).trim();
-    const value = line.slice(separatorIndex + 1).trim();
-    if (!key) continue;
-    if (FORBIDDEN_FRONTMATTER_KEYS.has(key)) {
-      throw new Error(`Forbidden frontmatter key "${key}" in report.`);
-    }
-    if (Object.prototype.hasOwnProperty.call(frontmatter, key)) {
-      throw new Error(`Duplicate frontmatter key "${key}" in report.`);
-    }
-    frontmatter[key] = value;
-  }
-
-  return frontmatter;
+  return parseSimpleYaml(lines.slice(1, endIndex).join("\n"), {
+    forbiddenKeyError: (key) => `Forbidden frontmatter key "${key}" in report.`,
+    duplicateKeyError: (key) => `Duplicate frontmatter key "${key}" in report.`,
+  });
 }
 
 function parseFrontmatter(text) {
@@ -1321,7 +1310,9 @@ function resolveReportDate(frontmatter, nowIso, explicitLogDate) {
     // log, and its rerun idempotence, across midnight).
     if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
     const raw = source[key];
-    const candidate = raw === undefined || raw === null ? "" : String(raw).trim();
+    const candidate = raw === undefined || raw === null || typeof raw === "object"
+      ? ""
+      : String(raw).trim();
     if (!candidate) {
       throw new Error(
         `Invalid report frontmatter ${key} date: value is empty. `

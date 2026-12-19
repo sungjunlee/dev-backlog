@@ -242,6 +242,68 @@ describe("parseReport", () => {
     );
   });
 
+  it("normalizes quoted keys and whitespace before colons", () => {
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.throws(
+        () => parseFrontmatter(`---\n"${key}": value\n---\n`),
+        (error) => /Forbidden frontmatter key/.test(error.message) && error.message.includes(key),
+        key
+      );
+      assert.throws(
+        () => parseFrontmatter(`---\n  '${key}' : value\n---\n`),
+        (error) => /Forbidden frontmatter key/.test(error.message) && error.message.includes(key),
+        `nested.${key}`
+      );
+    }
+    assert.throws(
+      () => parseFrontmatter('---\nstatus: active\n"status": completed\n---\n'),
+      (error) => /Duplicate frontmatter key/.test(error.message) && error.message.includes("status")
+    );
+    assert.throws(
+      () => parseFrontmatter("---\nstatus: active\nstatus : completed\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message) && error.message.includes("status")
+    );
+  });
+
+  it("ignores comments, block scalars, and nested mappings when checking duplicate root keys", () => {
+    const parsed = parseFrontmatter([
+      "---",
+      "# note:",
+      "# note:",
+      "generated: 2026-04-18",
+      "notes: |",
+      "  generated: yesterday",
+      "  status: completed",
+      "first:",
+      "  status: active",
+      "second:",
+      "  status: completed",
+      "---",
+      "",
+    ].join("\n"));
+    assert.equal(parsed.generated, "2026-04-18");
+    assert.equal(Object.hasOwn(parsed, "note"), false);
+    assert.deepEqual(Object.keys(parsed), ["generated", "notes", "first", "second"]);
+    assert.equal(parsed.first.status, "active");
+    assert.equal(parsed.second.status, "completed");
+
+    const commented = parseFrontmatter([
+      "---",
+      "status: active",
+      "metadata: # historical information",
+      "  status: completed",
+      "---",
+      "",
+    ].join("\n"));
+    assert.equal(commented.status, "active");
+    assert.equal(commented.metadata.status, "completed");
+
+    assert.throws(
+      () => parseFrontmatter("---\nfirst:\n  status: active\n  status: completed\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message) && error.message.includes("status")
+    );
+  });
+
   it("does not enforce the retired dev-backlog AC-marker protocol", () => {
     const report = parseReport([
       "<!-- AC:BEGIN -->",
