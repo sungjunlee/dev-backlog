@@ -340,7 +340,7 @@ function hasOwn(object, key) {
 const YAML_SIMPLE_KEY_ESCAPES = new Map([
   ["0", "\0"], ["a", "\x07"], ["b", "\b"], ["t", "\t"], ["\t", "\t"], ["n", "\n"],
   ["v", "\v"], ["f", "\f"], ["r", "\r"], ["e", "\x1b"], [" ", " "], ['"', '"'],
-  ["/", "/"], ["\\", "\\"], ["N", "\x85"], ["_", "\xa0"], ["L", " "], ["P", " "],
+  ["/", "/"], ["\\", "\\"], ["N", "\x85"], ["_", "\xa0"], ["L", "\u2028"], ["P", "\u2029"],
 ]);
 const YAML_HEX_KEY_ESCAPES = new Map([["x", 2], ["u", 4], ["U", 8]]);
 // Characters that cannot start a plain (unquoted) YAML scalar, so cannot start a plain key.
@@ -379,7 +379,7 @@ function decodeDoubleQuotedYamlKey(inner, rawKey, invalidKeyEscapeError) {
     out += String.fromCodePoint(codePoint);
     index += 1 + width;
   }
-  // JSON-style surrogate halves (two \\u escapes) concatenate into the literal character.
+  // JSON-style surrogate halves (two \u escapes) concatenate into the literal character.
   return out;
 }
 
