@@ -1,7 +1,96 @@
 /** Shared library for dev-backlog Node scripts. */
 
 const crypto = require("crypto");
+const fs = require("node:fs");
+const { performance } = require("node:perf_hooks");
 const { DEFAULT_BACKLOG_DIR } = require("./execution-root.js");
+
+function ownerIsDead(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    // EPERM (including inaccessible Windows processes) is not proof of death.
+    return error.code === "ESRCH";
+  }
+}
+
+function readLock(file) {
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return null;
+  if (!stat.isFile()) throw new Error(`Expected a regular lock file: ${file}`);
+  try {
+    const raw = fs.readFileSync(file, "utf8");
+    let owner;
+    try {
+      owner = JSON.parse(raw);
+    } catch {
+      // Another process may still be writing after opening with wx.
+    }
+    return { raw, owner, mtime: stat.mtimeMs };
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+function isStaleLock(lock, staleMs) {
+  const createdAt = lock.owner?.createdAt;
+  const since = typeof createdAt === "number" ? createdAt : Date.parse(createdAt);
+  const age = Date.now() - (Number.isFinite(since) ? since : lock.mtime);
+  return age > staleMs || ownerIsDead(lock.owner?.pid);
+}
+
+function unlinkMatchingLock(file, raw) {
+  // Compare the entire payload, including the unique token, on release and recovery.
+  if (readLock(file)?.raw !== raw) return;
+  try {
+    fs.unlinkSync(file);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+// Synchronous CLI critical sections only. The parent directory must already exist.
+function withFileLock(file, run, { timeoutMs = 30000, staleMs = 3600000 } = {}) {
+  const deadline = performance.now() + timeoutMs;
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const token = crypto.randomUUID();
+  for (;;) {
+    let fd;
+    try {
+      fd = fs.openSync(file, "wx", 0o600);
+    } catch (error) {
+      if (error.code !== "EEXIST") throw error;
+      const lock = readLock(file);
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) throw new Error(`Timed out waiting for lock: ${file}`);
+      if (lock && isStaleLock(lock, staleMs)) {
+        // Serialize stale contenders so two readers cannot both verify the old
+        // token and then unlink different generations of the lock.
+        withFileLock(`${file}.reap`, () => unlinkMatchingLock(file, lock.raw), {
+          timeoutMs: remaining,
+        });
+      } else if (lock) {
+        Atomics.wait(sleeper, 0, 0, Math.min(25, remaining));
+      }
+      continue;
+    }
+
+    const raw = JSON.stringify({ pid: process.pid, token, createdAt: Date.now() });
+    try {
+      try {
+        fs.writeFileSync(fd, raw);
+      } finally {
+        fs.closeSync(fd);
+      }
+      return run();
+    } finally {
+      unlinkMatchingLock(file, raw);
+    }
+  }
+}
 
 const GH_EXEC_DEFAULTS = Object.freeze({
   encoding: "utf-8",
@@ -325,6 +414,7 @@ function scopesOverlap(frontmatterA, frontmatterB) {
 }
 
 module.exports = {
+  withFileLock,
   stripBom,
   slugify,
   parseSimpleYaml,

@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("node:child_process");
-const { GH_EXEC_DEFAULTS, stripBom } = require("../../dev-backlog/scripts/lib.js");
+const { GH_EXEC_DEFAULTS, stripBom, withFileLock } = require("../../dev-backlog/scripts/lib.js");
 const { ANCHOR_PATTERN, parseAnchor } = require("./anchor.js");
 
 const { DEFAULT_BACKLOG_DIR, defaultTriageDir } = require("../../dev-backlog/scripts/execution-root.js");
@@ -1231,12 +1231,22 @@ function readApplyLog(logPath, readFile = fs.readFileSync) {
   };
 }
 
-function appendLogLine(logPath, entry, appendFile = fs.appendFileSync, mkdir = fs.mkdirSync) {
+function appendDurably(logPath, line) {
+  const fd = fs.openSync(logPath, "a"); // O_CREAT | O_APPEND | O_WRONLY
+  try {
+    fs.writeFileSync(fd, line);
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function appendLogLine(logPath, entry, appendFile = appendDurably, mkdir = fs.mkdirSync) {
   mkdir(path.dirname(logPath), { recursive: true });
   appendFile(logPath, `${JSON.stringify(entry)}\n`);
 }
 
-function preflightApplyLog(logPath, appendFile = fs.appendFileSync, mkdir = fs.mkdirSync) {
+function preflightApplyLog(logPath, appendFile = appendDurably, mkdir = fs.mkdirSync) {
   try {
     mkdir(path.dirname(logPath), { recursive: true });
     appendFile(logPath, "");
@@ -1705,42 +1715,33 @@ function execute(argv = process.argv.slice(2), deps = {}) {
     apply_mode: applyMode,
   };
 
-  let logPath;
-  let appliedCommandsByAction = new Map();
-  let recordedOutcomeKeys = new Set();
-  let providerRunGh;
-  if (options.apply) {
-    providerRunGh = deps.runGh
-      || ((argvToRun) => runGh(argvToRun, { execFile: deps.execFile || execFileSync }));
+  const run = (logPath) => processActions({ options, result, deduped, deps, now, logPath });
+  if (!options.apply) return run();
 
-    try {
-      const reportDate = resolveReportDate(report.frontmatter, now(), options.logDate);
-      logPath = resolveLogPath(reportDate, cwd);
-      const logState = readApplyLog(logPath, deps.readFile || fs.readFileSync);
-      appliedCommandsByAction = logState.appliedCommandsByAction;
-      recordedOutcomeKeys = collectRecordedOutcomeKeys(logState.entries);
-      preflightApplyLog(
-        logPath,
-        deps.appendFile || fs.appendFileSync,
-        deps.mkdir || fs.mkdirSync
-      );
-    } catch (error) {
-      return {
-        exitCode: 1,
-        error: `Cannot apply triage actions: ${error.message}`,
-      };
-    }
+  try {
+    const reportDate = resolveReportDate(report.frontmatter, now(), options.logDate);
+    const logPath = resolveLogPath(reportDate, cwd);
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    return withFileLock(`${logPath}.lock`, () => run(logPath));
+  } catch (error) {
+    return { exitCode: 1, error: `Cannot apply triage actions: ${error.message}` };
   }
+}
 
+function processActions({ options, result, deduped, deps, now, logPath }) {
   const effectDeps = {
     now,
-    recordedOutcomeKeys,
-    runGh: options.apply
-      ? providerRunGh
-      : deps.runGh || ((argvToRun) => runGh(argvToRun, { execFile: deps.execFile || execFileSync })),
-    appendFile: deps.appendFile || fs.appendFileSync,
+    runGh: deps.runGh || ((argv) => runGh(argv, { execFile: deps.execFile || execFileSync })),
+    appendFile: deps.appendFile || appendDurably,
     mkdir: deps.mkdir || fs.mkdirSync,
   };
+  let appliedCommandsByAction;
+  if (options.apply) {
+    const logState = readApplyLog(logPath, deps.readFile || fs.readFileSync);
+    appliedCommandsByAction = logState.appliedCommandsByAction;
+    effectDeps.recordedOutcomeKeys = collectRecordedOutcomeKeys(logState.entries);
+    preflightApplyLog(logPath, effectDeps.appendFile, effectDeps.mkdir);
+  }
 
   for (const action of deduped) {
     if (!action.checked) {
