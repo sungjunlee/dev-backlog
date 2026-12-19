@@ -384,11 +384,41 @@ function decodeDoubleQuotedYamlKey(inner, rawKey, invalidKeyEscapeError) {
 }
 
 /**
+ * True when `raw` holds a `:` followed by whitespace or end of line outside quoted
+ * scalars (top level or inside a flow sequence) and before a ` #` comment.
+ */
+function hasUnquotedYamlSeparator(raw) {
+  let quote = null;
+  for (let index = 0; index < raw.length; index += 1) {
+    const char = raw[index];
+    if (quote === "'") {
+      if (char === "'" && raw[index + 1] === "'") index += 1;
+      else if (char === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (char === "\\" && index + 1 < raw.length) index += 1;
+      else if (char === '"') quote = null;
+      continue;
+    }
+    const previousNonSpace = raw.slice(0, index).trimEnd().at(-1);
+    if ((char === "'" || char === '"') &&
+        (previousNonSpace === undefined || previousNonSpace === "[" || previousNonSpace === ",")) {
+      quote = char;
+      continue;
+    }
+    if (char === "#" && index > 0 && /[ \t]/.test(raw[index - 1])) return false;
+    if (char === ":" && (index + 1 === raw.length || /[ \t]/.test(raw[index + 1]))) return true;
+  }
+  return false;
+}
+
+/**
  * Recognize one `key: value` mapping header. Returns null for any line that is not
  * a mapping header (sequence items, flow collections, explicit `?` keys, stray text).
  * Plain keys follow YAML: anything up to the first `:` followed by whitespace or end
- * of line (dots, slashes, spaces, non-ASCII all allowed); a line with no such colon
- * falls back to the legacy compact `key:value` form for `[A-Za-z0-9_-]` keys.
+ * of line (dots, slashes, spaces, non-ASCII all allowed), except that a key made only
+ * of `[A-Za-z0-9_-]` ends at its first colon (legacy compact `key:value`).
  * Quoted keys are returned decoded so forbidden-key and duplicate-key checks see the
  * real key.
  */
@@ -430,9 +460,19 @@ function parseYamlKeyLine(line, invalidKeyEscapeError = defaultInvalidKeyEscapeE
 
   if (YAML_PLAIN_KEY_FORBIDDEN_START.has(content[0])) return null;
   if (/^[-?:](?:[ \t]|$)/.test(content)) return null;
+  // Simple keys (the pre-strict `[A-Za-z0-9_-]` charset) end at their first colon,
+  // with or without whitespace around it, as the pre-strict parsers read them. This
+  // keeps compact fields such as `status:active`, `generated :2026-01-01`, or
+  // `component:"api: v2"` instead of silently dropping them. When the rest of the
+  // line still holds a YAML `: ` separator outside quotes (`a:b: c`), YAML's rule
+  // below decides the key instead.
+  const simple = content.match(/^([A-Za-z0-9_-]+)[ \t]*:(.*)$/);
+  if (simple && !hasUnquotedYamlSeparator(simple[2])) {
+    return { indent, key: simple[1], rawValue: simple[2] };
+  }
   for (let index = 0; index < content.length; index += 1) {
     const char = content[index];
-    if (char === "#" && index > 0 && /[ \t]/.test(content[index - 1])) break;
+    if (char === "#" && index > 0 && /[ \t]/.test(content[index - 1])) return null;
     if (char !== ":") continue;
     const next = content[index + 1];
     if (next !== undefined && next !== " " && next !== "\t") continue;
@@ -440,12 +480,6 @@ function parseYamlKeyLine(line, invalidKeyEscapeError = defaultInvalidKeyEscapeE
     if (!key) return null;
     return { indent, key, rawValue: content.slice(index + 1) };
   }
-  // Compact `key:value` (no whitespace after the colon) is a plain scalar in YAML,
-  // but the pre-strict parsers read it as a field for simple keys. Keep reading it,
-  // with the same key charset as before, so existing frontmatter such as
-  // `status:active` or `generated:2026-01-01` does not silently lose fields.
-  const compact = content.match(/^([A-Za-z0-9_-]+):(.*)$/);
-  if (compact) return { indent, key: compact[1], rawValue: compact[2] };
   return null;
 }
 

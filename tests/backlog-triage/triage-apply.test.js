@@ -252,6 +252,19 @@ describe("parseReport", () => {
     );
   });
 
+  it("reads compact keys with whitespace before the colon for the report date", () => {
+    const now = "2026-12-31T23:59:59.000Z";
+    const spaced = parseFrontmatter("---\ngenerated :2026-01-01\n---\n");
+    assert.equal(spaced.generated, "2026-01-01");
+    assert.equal(resolveReportDate(spaced, now), "2026-01-01");
+    const bad = parseFrontmatter("---\ngenerated :bad\n---\n");
+    assert.equal(bad.generated, "bad");
+    assert.throws(
+      () => resolveReportDate(bad, now),
+      /Invalid report frontmatter generated date: "bad"/
+    );
+  });
+
   it("normalizes quoted keys and whitespace before colons", () => {
     for (const key of ["__proto__", "constructor", "prototype"]) {
       assert.throws(

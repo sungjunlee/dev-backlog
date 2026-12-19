@@ -325,8 +325,18 @@ describe("parseSimpleYaml", () => {
       parent: { child: "value" },
       sibling: "spaced",
     });
-    // A colon followed by whitespace still ends the key first, as in YAML.
+    // A YAML `: ` separator later on the line still decides the key, as in YAML.
     assert.deepEqual(plainMaps(parseSimpleYaml("a:b: c\n")), { "a:b": "c" });
+    // A colon inside a quoted compact value is not a separator.
+    assert.deepEqual(plainMaps(parseSimpleYaml("generated :2026-01-01\n")), {
+      generated: "2026-01-01",
+    });
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('component:"api: v2"\nscope:["src: auth/**", lib/**]\n')),
+      { component: "api: v2", scope: ["src: auth/**", "lib/**"] }
+    );
+    // Keys outside the simple charset keep YAML's colon-plus-whitespace rule.
+    assert.deepEqual(plainMaps(parseSimpleYaml("a.b:c: d\n")), { "a.b:c": "d" });
     // Compact keys go through the same forbidden and duplicate checks.
     assert.throws(() => parseSimpleYaml("__proto__:x\n"), /Forbidden YAML key "__proto__"/);
     assert.throws(
