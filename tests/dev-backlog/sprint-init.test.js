@@ -380,6 +380,30 @@ describe("createSprintFile", () => {
     assert.match(result.content, /OAuth2 \/ PKCE \(v2\)|oauth2/i);
   });
 
+  it("creates distinct sprint files for distinct Korean topics in the same month", () => {
+    const today = new Date("2026-04-05T09:00:00Z");
+    const first = createSprintFile({
+      topic: "인증 시스템",
+      milestone: "인증 시스템",
+      sprintsDir: tmpDir,
+      today,
+    });
+    const second = createSprintFile({
+      topic: "결제 시스템",
+      milestone: "결제 시스템",
+      sprintsDir: tmpDir,
+      today,
+    });
+
+    assert.notEqual(first.sprintFile, second.sprintFile);
+    assert.equal(path.basename(first.sprintFile), "2026-04-sprint-59d950c5.md");
+    assert.equal(path.basename(second.sprintFile), "2026-04-sprint-02d8de12.md");
+    assert.ok(fs.existsSync(first.sprintFile));
+    assert.ok(fs.existsSync(second.sprintFile));
+    assert.match(first.content, /^# 인증 시스템$/m);
+    assert.match(second.content, /^# 결제 시스템$/m);
+  });
+
   it("never reads GitHub: no milestone seeding since #445", () => {
     const result = createSprintFile({
       topic: "no-network",
@@ -538,6 +562,23 @@ describe("createSprintFile", () => {
         topic: "next-sprint",
         milestone: "Sprint W14",
         scope: ["src/auth/api/**"],
+        sprintsDir: tmpDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+      });
+    }, /Active track overlaps on scope: 2026-04-current\.md/);
+  });
+
+  it("detects case and NFC/NFD overlap against a BOM-prefixed active track", () => {
+    fs.writeFileSync(
+      path.join(tmpDir, "2026-04-current.md"),
+      '\uFEFF---\nstatus: active\nscope: ["src/Auth/**"]\n---\n',
+    );
+
+    assert.throws(() => {
+      createSprintFile({
+        topic: "next-sprint",
+        milestone: "M",
+        scope: ["src/auth/**"],
         sprintsDir: tmpDir,
         today: new Date("2026-04-05T09:00:00Z"),
       });

@@ -1,5 +1,6 @@
 /** Shared library for dev-backlog Node scripts. */
 
+const crypto = require("crypto");
 const { DEFAULT_BACKLOG_DIR } = require("./execution-root.js");
 
 const GH_EXEC_DEFAULTS = Object.freeze({
@@ -27,12 +28,37 @@ function parsePlanCheckbox(line) {
   return { checkboxState: match[1], identity, title: (match[3] || "").trim() };
 }
 
+/** Strip one leading UTF-8 BOM (U+FEFF) from text. */
+function stripBom(text) {
+  return String(text ?? "").replace(/^\uFEFF/, "");
+}
+
+/**
+ * Deterministic ASCII filename slug.
+ * NFC-normalize, then keep ASCII letters/digits with single-hyphen separators
+ * (existing English/ASCII inputs keep their historical output). When that slug
+ * would be empty for non-empty text (e.g. a Korean-only topic), return
+ * `sprint-<sha1(NFC text)[0..8]>` so distinct topics never collide on one
+ * filename. Empty/whitespace-only input still returns "".
+ */
 function slugify(text) {
-  return text
+  const nfcText = stripBom(text == null ? "" : text).normalize("NFC");
+  const ascii = nfcText
     .replace(/[^a-zA-Z0-9]/g, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
     .toLowerCase();
+  if (ascii) return ascii;
+  if (!nfcText.trim()) return "";
+  const digest = crypto.createHash("sha1").update(nfcText).digest("hex").slice(0, 8);
+  return `sprint-${digest}`;
+}
+
+// Comparison key for component/scope overlap: canonical composition + case
+// folding for APFS/Windows case aliases and NFC/NFD spellings. Display values
+// stay untouched.
+function normalizeComparisonText(text) {
+  return text.normalize("NFC").toLowerCase();
 }
 
 function stripQuotes(text) {
@@ -150,7 +176,7 @@ function quotedScalarCloses(text, quote, start = 0) {
 const DANGEROUS_YAML_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
 function parseSimpleYaml(raw) {
-  const source = raw.replace(/^\uFEFF/, "");
+  const source = stripBom(raw);
   const root = {};
   const stack = [{ indent: -1, value: root }];
   let physicalScalar = null;
@@ -247,12 +273,13 @@ function sprintScopeKey(frontmatter) {
 }
 
 // Only directory prefixes are supported; other glob syntax has unknown overlap.
+// Returns the normalized comparison key (NFC + lowercase).
 function normalizeScopePrefix(glob) {
   if (typeof glob !== "string") return null;
   const prefix = glob.replace(/\/(?:\*{1,2})?$/, "");
   if (!prefix || prefix.startsWith("/") || /[?*\[\]{}!\\"',\r\n]/.test(prefix)) return null;
   if (prefix.split("/").some((segment) => !segment || segment === "." || segment === "..")) return null;
-  return prefix;
+  return normalizeComparisonText(prefix);
 }
 
 function globsOverlap(a, b) {
@@ -266,13 +293,15 @@ function globsOverlap(a, b) {
 /**
  * Do two sprints' scopes overlap? The single shared predicate consumed by
  * sprint-state (OVERLAPPING_TRACKS), sprint-init (refuse), and backlog-doctor.
- * component: exact equality; supported scope: directory-prefix containment.
+ * component: normalized equality; supported scope: normalized directory-prefix containment.
  * Cross-axis, scopeless, and unsupported scope pairs return false (unknown).
  */
 function scopesOverlap(frontmatterA, frontmatterB) {
   const a = sprintScopeKey(frontmatterA);
   const b = sprintScopeKey(frontmatterB);
-  if (a.kind === "component" && b.kind === "component") return a.value === b.value;
+  if (a.kind === "component" && b.kind === "component") {
+    return normalizeComparisonText(a.value) === normalizeComparisonText(b.value);
+  }
   if (a.kind === "scope" && b.kind === "scope") {
     return a.globs.some((ga) => b.globs.some((gb) => globsOverlap(ga, gb)));
   }
@@ -280,6 +309,7 @@ function scopesOverlap(frontmatterA, frontmatterB) {
 }
 
 module.exports = {
+  stripBom,
   slugify,
   parseSimpleYaml,
   sprintScopeKey,
