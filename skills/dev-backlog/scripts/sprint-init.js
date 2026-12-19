@@ -252,29 +252,49 @@ function createSprintFile({
       sprintsDir, component, scope, newTrackFile: path.basename(sprintFile),
     });
 
-    // Write the full content to a unique sibling temp file first, then
+    // Write the full content to a short, unique sibling temp file first, then
     // publish it exclusively with a hard link. linkSync is atomic, fails with
     // EEXIST instead of overwriting, and works on Linux and Windows (NTFS)
     // when source and destination share a filesystem (same directory here).
     const tempFile = path.join(
       sprintsDir,
-      `.${path.basename(sprintFile)}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`,
+      `.sprint-init-${process.pid}-${crypto.randomBytes(6).toString("hex")}.tmp`,
     );
+    let tempCreated = false;
+    let published = false;
+    let primaryError;
     try {
-      writeFile(tempFile, content, { flag: "wx" });
-      linkFile(tempFile, sprintFile);
-    } catch (error) {
-      if (error && error.code === "EEXIST") {
-        throw new Error(`Sprint file already exists: ${sprintFile}`);
+      try {
+        writeFile(tempFile, content, { flag: "wx" });
+        tempCreated = true;
+      } catch (error) {
+        // An EEXIST here means the temp path already existed and is not ours;
+        // any other failure may still have created a partial temp file.
+        if (!error || error.code !== "EEXIST") tempCreated = true;
+        throw error;
       }
-      throw error;
-    } finally {
+      try {
+        linkFile(tempFile, sprintFile);
+        published = true;
+      } catch (error) {
+        if (error && error.code === "EEXIST") {
+          throw new Error(`Sprint file already exists: ${sprintFile}`);
+        }
+        throw error;
+      }
+    } catch (error) {
+      primaryError = error;
+    }
+    if (tempCreated) {
       try {
         unlinkFile(tempFile);
       } catch (error) {
-        if (!error || error.code !== "ENOENT") throw error;
+        // Preserve the primary error, and never fail an already-published
+        // sprint because best-effort temp cleanup failed (e.g. EBUSY/EPERM).
+        if (!published && !primaryError) throw error;
       }
     }
+    if (primaryError) throw primaryError;
     return warnings;
   });
 

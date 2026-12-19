@@ -861,6 +861,118 @@ describe("createSprintFile", () => {
     assert.deepEqual(fs.readdirSync(sprintsDir), [path.basename(target)]);
   });
 
+  it("succeeds and keeps the published sprint when temp cleanup fails after publish", () => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    let tempPath;
+    const result = createSprintFile({
+      topic: "publish-cleanup",
+      milestone: "M",
+      sprintsDir,
+      today: new Date("2026-04-05T09:00:00Z"),
+      writeFile: (file, content, options) => {
+        tempPath = file;
+        fs.writeFileSync(file, content, options);
+      },
+      unlinkFile: () => {
+        const error = new Error("EBUSY: resource busy or locked");
+        error.code = "EBUSY";
+        throw error;
+      },
+    });
+
+    assert.equal(result.created, true);
+    assert.equal(fs.readFileSync(result.sprintFile, "utf-8"), result.content);
+    assert.ok(fs.existsSync(tempPath));
+    assert.deepEqual(
+      fs.readdirSync(sprintsDir).sort(),
+      [path.basename(result.sprintFile), path.basename(tempPath)].sort(),
+    );
+  });
+
+  it("rethrows the primary write/publish error when temp cleanup also fails", () => {
+    for (const [label, primaryCode, options] of [
+      ["write", "EACCES", {
+        writeFile: (file, content, writeOptions) => {
+          fs.writeFileSync(file, content, writeOptions);
+          const error = new Error("EACCES: primary write failure");
+          error.code = "EACCES";
+          throw error;
+        },
+      }],
+      ["publish", "EIO", {
+        linkFile: () => {
+          const error = new Error("EIO: primary publish failure");
+          error.code = "EIO";
+          throw error;
+        },
+      }],
+    ]) {
+      const sprintsDir = path.join(tmpDir, label);
+      const cleanupError = new Error("EBUSY: cleanup failure");
+      cleanupError.code = "EBUSY";
+      assert.throws(() => {
+        createSprintFile({
+          topic: "primary-error",
+          milestone: "M",
+          sprintsDir,
+          today: new Date("2026-04-05T09:00:00Z"),
+          ...options,
+          unlinkFile: () => { throw cleanupError; },
+        });
+      }, (error) => {
+        assert.equal(error.code, primaryCode, label);
+        assert.match(error.message, /primary (write|publish) failure/, label);
+        assert.doesNotMatch(error.message, /cleanup failure/, label);
+        return true;
+      });
+      assert.equal(fs.existsSync(path.join(sprintsDir, "2026-04-primary-error.md")), false, label);
+    }
+  });
+
+  it("reports a temp-file collision as-is without deleting the unowned file", () => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    let tempPath;
+    assert.throws(() => {
+      createSprintFile({
+        topic: "temp-collision",
+        milestone: "M",
+        sprintsDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+        writeFile: (file, content, options) => {
+          tempPath = file;
+          fs.writeFileSync(file, "unowned temp content", options);
+          const error = new Error("EEXIST: temp file already exists");
+          error.code = "EEXIST";
+          throw error;
+        },
+        unlinkFile: () => {
+          throw new Error("unowned temp file must not be unlinked");
+        },
+      });
+    }, (error) => {
+      assert.equal(error.code, "EEXIST");
+      assert.match(error.message, /temp file already exists/);
+      assert.doesNotMatch(error.message, /Sprint file already exists/);
+      return true;
+    });
+
+    assert.equal(fs.readFileSync(tempPath, "utf-8"), "unowned temp content");
+    assert.equal(fs.existsSync(path.join(sprintsDir, "2026-04-temp-collision.md")), false);
+  });
+
+  it("creates a long-topic sprint without exceeding filename limits", () => {
+    const result = createSprintFile({
+      topic: "a".repeat(225),
+      milestone: "M",
+      sprintsDir: tmpDir,
+      today: new Date("2026-04-05T09:00:00Z"),
+    });
+
+    assert.ok(Buffer.byteLength(path.basename(result.sprintFile), "utf8") <= 255);
+    assert.equal(fs.readFileSync(result.sprintFile, "utf-8"), result.content);
+    assert.deepEqual(fs.readdirSync(tmpDir), [path.basename(result.sprintFile)]);
+  });
+
   it("refuses a dangling symlink sprint path without following it", (t) => {
     const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
     fs.mkdirSync(sprintsDir, { recursive: true });
