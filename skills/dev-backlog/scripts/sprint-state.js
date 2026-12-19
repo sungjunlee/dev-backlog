@@ -10,6 +10,7 @@
 const fs = require("fs");
 const path = require("path");
 const {
+  stripBom,
   parseSimpleYaml,
   scopesOverlap,
   parsePlanCheckbox,
@@ -148,7 +149,7 @@ function findActiveSprintFiles(sprintsDir, {
 }
 
 function parseFrontmatter(content) {
-  const match = content.replace(/^\uFEFF/, "").match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  const match = stripBom(content).match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
   if (!match) return {};
   return parseSimpleYaml(match[1]);
 }
@@ -159,7 +160,7 @@ function isActiveSprint(content) {
 }
 
 function extractSectionLineRecords(content, section) {
-  const lines = content.split(/\r?\n/);
+  const lines = stripBom(content).split(/\r?\n/);
   const sectionRe = new RegExp(`^## ${escapeRegExp(section)}[ \\t]*$`);
   const out = [];
   let found = false;
@@ -187,7 +188,7 @@ function extractSectionLines(content, section) {
 
 function hasSection(content, section) {
   const sectionRe = new RegExp(`^## ${escapeRegExp(section)}[ \\t]*$`);
-  return content.split(/\r?\n/).some((line) => sectionRe.test(line));
+  return stripBom(content).split(/\r?\n/).some((line) => sectionRe.test(line));
 }
 
 function escapeRegExp(text) {

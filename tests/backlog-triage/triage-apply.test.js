@@ -566,6 +566,23 @@ describe("execute", () => {
     assert.doesNotMatch(logText, /priority:<existing-if-any>/);
   });
 
+  it("reads a BOM-prefixed report and uses its generated date for the apply log", () => {
+    fs.writeFileSync(reportPath, `\uFEFF${acceptedReport(
+      '<!-- triage:revisit #104 reason="needs owner" -->'
+    )}`);
+    const result = execute([reportPath, "--apply", "--yes"], {
+      cwd: repoRoot,
+      now: () => "2026-12-31T00:00:00.000Z",
+      runGh: () => ({ status: 0, stdout: "", stderr: "" }),
+    });
+
+    assert.equal(result.exitCode, 0);
+    const expectedLog = resolveLogPath("2026-04-18", repoRoot);
+    assert.equal(fs.existsSync(expectedLog), true);
+    assert.equal(fs.existsSync(resolveLogPath("2026-12-31", repoRoot)), false);
+    assert.match(fs.readFileSync(expectedLog, "utf-8"), /"result":"applied"/);
+  });
+
   it("runs dry-run without invoking gh and emits pseudo commands", () => {
     const binDir = path.join(tempDir, "bin");
     fs.mkdirSync(binDir, { recursive: true });

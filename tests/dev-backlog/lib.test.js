@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const path = require("path");
 const SKILL_SCRIPTS = path.resolve(__dirname, "../../skills/dev-backlog/scripts");
 const {
+  stripBom,
   slugify,
   scopesOverlap,
   sprintScopeKey,
@@ -11,6 +12,16 @@ const {
   parseIssueRef,
   parsePlanCheckbox,
 } = require(path.join(SKILL_SCRIPTS, "lib.js"));
+
+describe("stripBom", () => {
+  it("removes only one leading UTF-8 BOM and stringifies safely", () => {
+    assert.equal(stripBom("\uFEFFhello"), "hello");
+    assert.equal(stripBom("\uFEFF\uFEFFhello"), "\uFEFFhello");
+    assert.equal(stripBom("hello"), "hello");
+    assert.equal(stripBom(null), "");
+    assert.equal(stripBom(undefined), "");
+  });
+});
 
 // --- slugify ---
 
@@ -36,16 +47,39 @@ describe("slugify", () => {
     assert.equal(slugify("Hello World"), "hello-world");
   });
 
-  it("returns empty for non-ASCII-only input", () => {
-    assert.equal(slugify("인증 시스템"), "");
+  it("uses a deterministic sha1 fallback for non-Latin-only topics instead of collapsing them", () => {
+    // Contract: non-empty NFC text with no ASCII slug chars -> sprint-<sha1(NFC)[0..8]>.
+    const korean = slugify("인증 시스템");
+    assert.equal(korean, "sprint-59d950c5");
+    assert.match(korean, /^sprint-[0-9a-f]{8}$/);
+    assert.equal(slugify("인증 시스템".normalize("NFD")), korean);
+    assert.notEqual(slugify("결제 시스템"), korean);
+    assert.equal(slugify("결제 시스템"), "sprint-02d8de12");
   });
 
-  it("handles mixed ASCII and non-ASCII", () => {
-    assert.equal(slugify("OAuth2 인증"), "oauth2");
+  it("keeps mixed ASCII and non-ASCII topics distinct with an ASCII-safe hash suffix", () => {
+    const oauth = slugify("OAuth2 인증");
+    assert.match(oauth, /^oauth2-[0-9a-f]{8}$/);
+    assert.equal(slugify("OAuth2 인증".normalize("NFD")), oauth);
+
+    const auth = slugify("v2 인증 시스템");
+    const billing = slugify("v2 결제 시스템");
+    assert.match(auth, /^v2-[0-9a-f]{8}$/);
+    assert.match(billing, /^v2-[0-9a-f]{8}$/);
+    assert.notEqual(auth, billing);
+    assert.notEqual(slugify("API 인증 개선"), slugify("API 결제 개선"));
+    assert.notEqual(slugify("1분기 인증"), slugify("1분기 결제"));
   });
 
-  it("returns empty for empty input", () => {
+  it("keeps pure-ASCII topics byte-identical to their historical slugs", () => {
+    assert.equal(slugify("API auth v2"), "api-auth-v2");
+    assert.equal(slugify("hello@world!"), "hello-world");
+    assert.equal(slugify("OAuth2 (flow)"), "oauth2-flow");
+  });
+
+  it("returns empty for empty or whitespace-only input", () => {
     assert.equal(slugify(""), "");
+    assert.equal(slugify("   "), "");
   });
 });
 
@@ -313,7 +347,7 @@ describe("parseSimpleYaml", () => {
 });
 
 describe("scopesOverlap", () => {
-  it("component: overlaps only on exact equality", () => {
+  it("component: overlaps on normalized equality", () => {
     assert.equal(scopesOverlap({ component: "auth" }, { component: "auth" }), true);
     assert.equal(scopesOverlap({ component: "auth" }, { component: "billing" }), false);
   });
@@ -330,11 +364,46 @@ describe("scopesOverlap", () => {
     assert.equal(scopesOverlap({ component: "auth" }, {}), false);
   });
 
+  it("detects case aliases and NFC/NFD canonical equivalents without changing display values", () => {
+    assert.equal(
+      scopesOverlap({ scope: ["src/Auth/**"] }, { scope: ["src/auth/**"] }),
+      true
+    );
+    assert.equal(
+      scopesOverlap({ scope: ["src/Auth/API/**"] }, { scope: ["src/auth/**"] }),
+      true
+    );
+    assert.equal(scopesOverlap({ component: "Auth" }, { component: "auth" }), true);
+    assert.equal(
+      scopesOverlap(
+        { component: "인증" },
+        { component: "인증".normalize("NFD") }
+      ),
+      true
+    );
+    const nfdScope = "src/인증/**".normalize("NFD");
+    assert.equal(
+      scopesOverlap({ scope: ["src/인증/**"] }, { scope: [nfdScope] }),
+      true
+    );
+    // Display values stay as authored; only comparison keys are normalized.
+    assert.deepEqual(
+      sprintScopeKey({ component: " Auth " }),
+      { kind: "component", value: "Auth" }
+    );
+    assert.deepEqual(
+      sprintScopeKey({ scope: ["src/Auth/**"] }),
+      { kind: "scope", globs: ["src/Auth/**"], unknown: false }
+    );
+  });
+
   it("classifies scope keys and normalizes supported prefixes while rejecting unsafe forms", () => {
     assert.equal(normalizeScopePrefix("src/auth"), "src/auth");
     assert.equal(normalizeScopePrefix("src/auth/"), "src/auth");
     assert.equal(normalizeScopePrefix("src/auth/*"), "src/auth");
     assert.equal(normalizeScopePrefix("src/auth/**"), "src/auth");
+    assert.equal(normalizeScopePrefix("src/Auth/**"), "src/auth");
+    assert.equal(normalizeScopePrefix("src/인증/**".normalize("NFD")), "src/인증");
     for (const bad of [
       "", "/", "/src/auth", "src/../auth", "src/./auth", "src//auth",
       "src/**/*.ts", "src/auth*", "src\\auth", "src, auth", "src\n",

@@ -298,6 +298,18 @@ started: 2026-07-01
     assert.deepEqual(readSprintState({ backlogDir }), state);
   });
 
+  it("discovers and reads a BOM-prefixed active sprint file", () => {
+    const sprintPath = path.join(backlogDir, "sprints", "2026-07-bom.md");
+    writeFile(sprintPath, "\uFEFF---\nstatus: active\nstarted: 2026-07-01\n---\n\n## Plan\n- [ ] #1 BOM task\n");
+
+    assert.deepEqual(findActiveSprintFiles(path.join(backlogDir, "sprints")), [sprintPath]);
+    const state = readSprintState({ backlogDir });
+    assert.equal(state.active_sprints.length, 1);
+    assert.equal(state.active_sprints[0].frontmatter.status, "active");
+    assert.equal(state.active_sprints[0].plan_items[0].ref, "#1");
+    assert.equal(state.active_sprints[0].plan_items[0].title, "BOM task");
+  });
+
   it("fails closed on an invalid active Plan with source file and line", () => {
     const sprintPath = path.join(backlogDir, "sprints", "invalid.md");
     writeFile(sprintPath, [
@@ -394,6 +406,15 @@ describe("parseSprintContent", () => {
     assert.deepEqual(extractSectionLines(content, "Empty"), []);
     assert.deepEqual(extractSectionLines(content, "Missing"), []);
     assert.deepEqual(extractSectionLines(content, "Progress"), ["- 2026-03-30: Done."]);
+  });
+
+  it("strips a leading BOM before matching sections even without frontmatter", () => {
+    const state = parseSprintContent({
+      sprintPath: "bom-sections.md",
+      content: "\uFEFF## Goal\nBOM goal.\n\n## Plan\n- [ ] #1 Next\n",
+    });
+    assert.equal(state.goal, "BOM goal.");
+    assert.deepEqual(state.plan_items.map((item) => item.ref), ["#1"]);
   });
 
   it("emits only the schema 3 plan-item fields", () => {

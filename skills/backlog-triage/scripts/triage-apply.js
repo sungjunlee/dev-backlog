@@ -3,7 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("node:child_process");
-const { GH_EXEC_DEFAULTS } = require("../../dev-backlog/scripts/lib.js");
+const { GH_EXEC_DEFAULTS, stripBom } = require("../../dev-backlog/scripts/lib.js");
 const { ANCHOR_PATTERN, parseAnchor } = require("./anchor.js");
 
 const { DEFAULT_BACKLOG_DIR, defaultTriageDir } = require("../../dev-backlog/scripts/execution-root.js");
@@ -44,7 +44,7 @@ function assertGitHubAuthority(backlogDir) {
   const trackerPath = path.join(backlogDir, ".tracker");
   let line;
   try {
-    line = fs.readFileSync(trackerPath, "utf-8").split("\n")[0].trim().toLowerCase();
+    line = stripBom(fs.readFileSync(trackerPath, "utf-8")).split("\n")[0].trim().toLowerCase();
   } catch (error) {
     if (error.code === "EISDIR") {
       throw new Error(`Cannot read task authority: ${trackerPath} is a directory.`);
@@ -161,7 +161,7 @@ function buildActionKey(action) {
 }
 
 function markdownSourceLines(text) {
-  return String(text || "").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n");
+  return stripBom(text).replace(/\r\n?/g, "\n").split("\n");
 }
 
 function parseFrontmatterLines(lines) {
@@ -1531,7 +1531,7 @@ function execute(argv = process.argv.slice(2), deps = {}) {
 
   let reportText;
   try {
-    reportText = (deps.readFile || fs.readFileSync)(reportPath, "utf-8");
+    reportText = stripBom((deps.readFile || fs.readFileSync)(reportPath, "utf-8"));
   } catch (error) {
     return {
       exitCode: 1,
