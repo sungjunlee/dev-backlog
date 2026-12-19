@@ -66,15 +66,43 @@ function usage() {
   return "Usage: triage-apply.js <report.md> [--apply] [--yes] [--json] [--log-date YYYY-MM-DD]";
 }
 
-function normalizeLogDate(value) {
-  const text = String(value || "").trim();
-  const match = text.match(/^(\d{4}-\d{2}-\d{2})(?:T|$)/);
-  if (!match) return undefined;
-  const date = match[1];
+function isValidCalendarDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
   const parsed = new Date(`${date}T00:00:00.000Z`);
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
-    return undefined;
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function normalizeLogDate(value) {
+  const text = String(value ?? "");
+  return isValidCalendarDate(text) ? text : undefined;
+}
+
+function parseFrontmatterLogDate(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return undefined;
+  const match = text.match(
+    /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/
+  );
+  if (!match) return undefined;
+  const [, date, hourText, minuteText, secondText, zone] = match;
+  if (!isValidCalendarDate(date)) return undefined;
+  if (hourText === undefined) return date;
+  if (Number(hourText) > 23 || Number(minuteText) > 59) return undefined;
+  if (secondText !== undefined && Number(secondText) > 59) return undefined;
+  if (zone && zone !== "Z") {
+    const offset = zone.match(/^([+-])(\d{2}):?(\d{2})$/);
+    if (!offset) return undefined;
+    const offsetHours = Number(offset[2]);
+    const offsetMinutes = Number(offset[3]);
+    if (
+      offsetMinutes > 59
+      || offsetHours > 14
+      || (offsetHours === 14 && offsetMinutes !== 0)
+    ) {
+      return undefined;
+    }
   }
+  if (Number.isNaN(Date.parse(text))) return undefined;
   return date;
 }
 
@@ -1257,13 +1285,29 @@ function buildLogEntry(action, result, ghArgv, timestamp, extra = {}) {
 }
 
 function resolveReportDate(frontmatter, nowIso, explicitLogDate) {
-  const explicit = normalizeLogDate(explicitLogDate);
-  if (explicit) return explicit;
+  if (explicitLogDate !== undefined && explicitLogDate !== null) {
+    const explicit = normalizeLogDate(explicitLogDate);
+    if (!explicit) {
+      throw new Error(
+        `Invalid --log-date: ${explicitLogDate}. Expected YYYY-MM-DD.`
+      );
+    }
+    return explicit;
+  }
   const source = isPlainObject(frontmatter) ? frontmatter : {};
   for (const key of ["generated", "date"]) {
-    const candidate = String(source[key] || "").trim();
-    const date = normalizeLogDate(candidate);
-    if (date) return date;
+    const raw = source[key];
+    if (raw === undefined || raw === null) continue;
+    const candidate = String(raw).trim();
+    if (!candidate) continue;
+    const date = parseFrontmatterLogDate(candidate);
+    if (!date) {
+      throw new Error(
+        `Invalid report frontmatter ${key} date: ${JSON.stringify(candidate)}. `
+        + "Expected YYYY-MM-DD or a valid ISO-8601 timestamp."
+      );
+    }
+    return date;
   }
   return String(nowIso).slice(0, 10);
 }
@@ -1660,10 +1704,9 @@ function execute(argv = process.argv.slice(2), deps = {}) {
     providerRunGh = deps.runGh
       || ((argvToRun) => runGh(argvToRun, { execFile: deps.execFile || execFileSync }));
 
-    const reportDate = resolveReportDate(report.frontmatter, now(), options.logDate);
-    logPath = resolveLogPath(reportDate, cwd);
-
     try {
+      const reportDate = resolveReportDate(report.frontmatter, now(), options.logDate);
+      logPath = resolveLogPath(reportDate, cwd);
       const logState = readApplyLog(logPath, deps.readFile || fs.readFileSync);
       appliedCommandsByAction = logState.appliedCommandsByAction;
       recordedOutcomeKeys = collectRecordedOutcomeKeys(logState.entries);

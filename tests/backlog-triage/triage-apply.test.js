@@ -98,6 +98,24 @@ describe("parseArgs", () => {
     assert.match(parseArgs(["report.md", "--log-date"]).error, /Missing value for --log-date/);
     assert.match(parseArgs(["report.md", "--log-date", "not-a-date"]).error, /Invalid --log-date/);
     assert.match(parseArgs(["report.md", "--log-date", "2026-02-30"]).error, /Invalid --log-date/);
+    for (const malformed of [
+      "2026-04-18Tgarbage",
+      "2026-04-18T00:00:00Z",
+      "2026-04-18 trailing",
+      "2026-04-18T",
+      "2026-04-18 ",
+    ]) {
+      assert.match(
+        parseArgs(["report.md", "--log-date", malformed]).error,
+        /Invalid --log-date/,
+        malformed
+      );
+      assert.match(
+        parseArgs(["report.md", `--log-date=${malformed}`]).error,
+        /Invalid --log-date/,
+        `--log-date=${malformed}`
+      );
+    }
   });
 });
 
@@ -456,12 +474,38 @@ describe("triage-apply helpers", () => {
       "2026-04-18"
     );
     assert.equal(
+      resolveReportDate({ generated: "2026-04-18T01:30:00.000+09:00" }, "2026-12-31T23:59:59.000Z"),
+      "2026-04-18"
+    );
+    assert.equal(
+      resolveReportDate({ date: "2026-04-18" }, "2026-12-31T23:59:59.000Z"),
+      "2026-04-18"
+    );
+    assert.equal(
       resolveReportDate({ generated: "2026-04-18" }, "2026-12-31T23:59:59.000Z", "2026-05-01"),
       "2026-05-01"
     );
     assert.equal(
       resolveReportDate({}, "2026-04-18T23:30:00.000Z"),
       "2026-04-18"
+    );
+
+    for (const invalid of [
+      { generated: "2026-02-30" },
+      { generated: "2026-04-18Tgarbage" },
+      { generated: "2026-04-18T01:30:00Ztrailing" },
+      { generated: "2026-04-18 trailing" },
+      { date: "2026-13-01" },
+    ]) {
+      assert.throws(
+        () => resolveReportDate(invalid, "2026-12-31T23:59:59.000Z"),
+        /Invalid report frontmatter .* date/,
+        JSON.stringify(invalid)
+      );
+    }
+    assert.throws(
+      () => resolveReportDate({}, "2026-12-31T23:59:59.000Z", "2026-04-18Tgarbage"),
+      /Invalid --log-date/
     );
   });
 });
@@ -622,6 +666,71 @@ describe("execute", () => {
     assert.equal(fs.existsSync(resolveLogPath("2026-04-18", repoRoot)), false);
     assert.equal(fs.existsSync(resolveLogPath("2026-04-19", repoRoot)), false);
     assert.match(fs.readFileSync(expectedLog, "utf-8"), /"result":"applied"/);
+  });
+
+  it("resumes a partial close-duplicate run across UTC midnight using the report timestamp", () => {
+    fs.writeFileSync(reportPath, [
+      "---",
+      "generated: 2026-04-18T23:59:00Z",
+      "---",
+      "## Apply Checklist",
+      '<!-- triage:close-duplicate #103 target=#101 reason="duplicate candidate converged" -->',
+      "- [x] Close duplicate #103 into #101",
+      "",
+    ].join("\n"));
+
+    const firstCalls = [];
+    const first = execute([reportPath, "--apply", "--yes"], {
+      cwd: repoRoot,
+      now: () => "2026-04-18T23:59:30.000Z",
+      runGh: (argv) => {
+        firstCalls.push(argv);
+        if (argv[1] === "close") {
+          return { status: 1, stdout: "", stderr: "temporary close failure" };
+        }
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    });
+    assert.equal(first.exitCode, 1);
+    assert.deepEqual(firstCalls, [
+      ["issue", "comment", "103", "-b", "Duplicate of #101. duplicate candidate converged"],
+      ["issue", "close", "103", "-r", "not planned"],
+    ]);
+
+    const secondCalls = [];
+    const second = execute([reportPath, "--apply", "--yes"], {
+      cwd: repoRoot,
+      now: () => "2026-04-19T00:00:30.000Z",
+      runGh: (argv) => {
+        secondCalls.push(argv);
+        return { status: 0, stdout: "", stderr: "" };
+      },
+    });
+
+    assert.equal(second.exitCode, 0);
+    assert.deepEqual(secondCalls, [["issue", "close", "103", "-r", "not planned"]]);
+    assert.equal(fs.existsSync(resolveLogPath("2026-04-18", repoRoot)), true);
+    assert.equal(fs.existsSync(resolveLogPath("2026-04-19", repoRoot)), false);
+    const entries = fs.readFileSync(resolveLogPath("2026-04-18", repoRoot), "utf-8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.equal(entries.filter((entry) => entry.issue === 103 && entry.verb === "close-duplicate" && entry.result === "applied").length, 2);
+  });
+
+  it("rejects invalid frontmatter dates before any provider or apply-log effect", () => {
+    const { result, effects } = executeWithEffectSpies([
+      "---",
+      "generated: 2026-02-30",
+      "---",
+      "## Apply Checklist",
+      '<!-- triage:revisit #104 reason="needs owner" -->',
+      "- [x] Accept",
+    ]);
+
+    assert.equal(result.exitCode, 1);
+    assert.match(result.error, /Invalid report frontmatter generated date: "2026-02-30"/);
+    assert.deepEqual(effects, { provider: [], mkdir: 0, append: 0 });
   });
 
   it("does not append duplicate skipped or already-applied outcomes on reruns", () => {

@@ -347,8 +347,9 @@ describe("createSprintFile", () => {
   });
 
   it("derives both filename month and started day from the UTC date at a month rollover (TZ-boundary)", () => {
-    // 2026-12-31T23:30:00Z is already 2027-01-01 08:30 in KST (UTC+9).
-    const today = new Date("2026-12-31T23:30:00Z");
+    // 2027-01-01T00:30:00Z is still 2026-12-31 16:30 in Los Angeles (UTC-8),
+    // while UTC and KST (UTC+9) are already on 2027-01-01.
+    const today = new Date("2027-01-01T00:30:00Z");
     const script = [
       "const path = require('path');",
       `const { createSprintFile } = require(${JSON.stringify(path.join(SKILL_SCRIPTS, "sprint-init.js"))});`,
@@ -371,10 +372,10 @@ describe("createSprintFile", () => {
       });
       assert.equal(run.status, 0, run.stderr);
       const result = JSON.parse(run.stdout);
-      assert.equal(result.sprintFile, "2026-12-rollover.md", tz);
-      assert.equal(result.started, "2026-12-31", tz);
+      assert.equal(result.sprintFile, "2027-01-rollover.md", tz);
+      assert.equal(result.started, "2027-01-01", tz);
       assert.equal(result.sprintFile.slice(0, 7), result.started.slice(0, 7), tz);
-      assert.match(result.content, /^started: 2026-12-31$/m, tz);
+      assert.match(result.content, /^started: 2027-01-01$/m, tz);
     }
   });
 
