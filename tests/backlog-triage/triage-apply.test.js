@@ -275,6 +275,16 @@ describe("parseReport", () => {
         );
       }
     }
+    // A later key's opening quote must not close the open value and hide the date.
+    for (const generated of ["2026-01-01", "bad"]) {
+      for (const [note, scope] of [['note:"unfinished: text', 'scope: "open"'], ["note: 'unfinished: text", "scope: 'open'"]]) {
+        assert.throws(
+          () => parseFrontmatter(`---\n${note}\ngenerated: ${generated}\n${scope}\n---\n`),
+          /Unexpected text after the closing quote of the multi-line frontmatter value for key "note" in report/,
+          `${note} / ${generated} / ${scope}`
+        );
+      }
+    }
     const closed = parseFrontmatter('---\nnote:"finished: text"\ngenerated: 2026-01-01\n---\n');
     assert.equal(closed.note, "finished: text");
     assert.equal(resolveReportDate(closed, "2026-12-31T23:59:59.000Z"), "2026-01-01");

@@ -319,17 +319,18 @@ function isBlockScalarValue(raw) {
   const value = stripYamlSeparationComment(raw).trim();
   return /^(?:(?:[&!]\S+)\s+)*(?:[>|](?:[1-9][+-]?|[+-][1-9]?)?)$/.test(value);
 }
-function quotedScalarCloses(text, quote, start = 0) {
+// Index of the quote that closes a quoted scalar in `text`, or -1 if it stays open.
+function quotedScalarCloseIndex(text, quote, start = 0) {
   for (let index = start; index < text.length; index += 1) {
     if (quote === "'" && text[index] === "'" && text[index + 1] === "'") {
       index += 1;
     } else if (quote === '"' && text[index] === "\\" && index + 1 < text.length) {
       index += 1;
     } else if (text[index] === quote) {
-      return true;
+      return index;
     }
   }
-  return false;
+  return -1;
 }
 const DANGEROUS_YAML_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -494,6 +495,8 @@ function parseSimpleYaml(raw, {
   duplicateKeyError = (key) => `Duplicate YAML key "${key}" in frontmatter.`,
   invalidKeyEscapeError = defaultInvalidKeyEscapeError,
   unterminatedQuoteError = (key) => `Unterminated quoted YAML value for key "${key}" in frontmatter.`,
+  quoteTrailingContentError = (key) =>
+    `Unexpected text after the closing quote of the multi-line YAML value for key "${key}" in frontmatter.`,
 } = {}) {
   const source = stripBom(raw);
   const root = Object.create(null);
@@ -511,7 +514,14 @@ function parseSimpleYaml(raw, {
       if (indent > physicalScalar.indent) continue;
       physicalScalar = null;
     } else if (physicalScalar && physicalScalar.kind === "quoted") {
-      if (quotedScalarCloses(line, physicalScalar.quote)) physicalScalar = null;
+      const closeIndex = quotedScalarCloseIndex(line, physicalScalar.quote);
+      if (closeIndex === -1) continue;
+      // Only whitespace or a comment may follow the closing quote; anything else
+      // means the quote was not the scalar's end (e.g. it opened a later value).
+      if (!/^(?:[ \t]+#.*)?[ \t]*$/.test(line.slice(closeIndex + 1))) {
+        throw new Error(quoteTrailingContentError(physicalScalar.key));
+      }
+      physicalScalar = null;
       continue;
     }
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
@@ -544,10 +554,14 @@ function parseSimpleYaml(raw, {
     }
 
     parent[key] = parseYamlScalar(rawValue);
-    const scalar = stripYamlSeparationComment(rawValue).trimStart();
+    const scalar = stripYamlSeparationComment(rawValue).trim();
     const quote = scalar[0];
+    // A value wrapped in quotes on one line is read as a whole value by
+    // parseYamlScalar, even `"x\"` (older sprint-init wrote a trailing backslash
+    // verbatim), so it never opens a multi-line scalar.
+    const wrappedOnOneLine = scalar.length >= 2 && scalar.endsWith(quote);
     if (!isBlockScalarValue(rawValue) && (quote === "'" || quote === '"') &&
-        !quotedScalarCloses(scalar, quote, 1)) {
+        !wrappedOnOneLine && quotedScalarCloseIndex(scalar, quote, 1) === -1) {
       physicalScalar = { kind: "quoted", quote, key };
     } else {
       physicalScalar = { kind: "opaque", indent };

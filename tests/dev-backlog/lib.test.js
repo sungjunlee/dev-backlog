@@ -242,6 +242,33 @@ describe("parseSimpleYaml", () => {
     );
   });
 
+  it("rejects text after the closing quote of a multi-line quoted scalar", () => {
+    for (const source of [
+      'note: "unfinished: text\ngenerated: 2026-01-01\nscope: "open"\n',
+      "note: 'unfinished: text\ngenerated: bad\nscope: 'open'\n",
+      'note: "first\n  last" trailing\n',
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Unexpected text after the closing quote/.test(error.message) && error.message.includes('"note"'),
+        source
+      );
+    }
+    // Whitespace or a comment after the closing quote is still fine.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('note: "first\n  last"  # done\nstatus: active\n')),
+      { note: '"first', status: "active" }
+    );
+  });
+
+  it("reads a one-line quoted value ending in a backslash as a whole value", () => {
+    // Older sprint-init wrote `--component 'foo\\'` verbatim inside double quotes.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('status: active\ncomponent: "foo\\"\nnext: kept\n')),
+      { status: "active", component: "foo\\", next: "kept" }
+    );
+  });
+
   it("parses inline arrays and strips surrounding quotes", () => {
     const parsed = parseSimpleYaml(
       'scope: ["src/auth/**", "src/authz/**"]\ncomponent: \'MY-COMPONENT\'\n'

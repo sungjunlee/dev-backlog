@@ -240,6 +240,8 @@ function parseFrontmatterLines(lines) {
     invalidKeyEscapeError: (escape, rawKey) =>
       `Invalid escape sequence "${escape}" in double-quoted frontmatter key ${rawKey} in report.`,
     unterminatedQuoteError: (key) => `Unterminated quoted frontmatter value for key "${key}" in report.`,
+    quoteTrailingContentError: (key) =>
+      `Unexpected text after the closing quote of the multi-line frontmatter value for key "${key}" in report.`,
   });
 }
 
