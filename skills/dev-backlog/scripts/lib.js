@@ -387,8 +387,10 @@ function decodeDoubleQuotedYamlKey(inner, rawKey, invalidKeyEscapeError) {
  * Recognize one `key: value` mapping header. Returns null for any line that is not
  * a mapping header (sequence items, flow collections, explicit `?` keys, stray text).
  * Plain keys follow YAML: anything up to the first `:` followed by whitespace or end
- * of line (dots, slashes, spaces, non-ASCII all allowed). Quoted keys are returned
- * decoded so forbidden-key and duplicate-key checks see the real key.
+ * of line (dots, slashes, spaces, non-ASCII all allowed); a line with no such colon
+ * falls back to the legacy compact `key:value` form for `[A-Za-z0-9_-]` keys.
+ * Quoted keys are returned decoded so forbidden-key and duplicate-key checks see the
+ * real key.
  */
 function parseYamlKeyLine(line, invalidKeyEscapeError = defaultInvalidKeyEscapeError) {
   const indent = line.match(/^\s*/)[0].length;
@@ -430,7 +432,7 @@ function parseYamlKeyLine(line, invalidKeyEscapeError = defaultInvalidKeyEscapeE
   if (/^[-?:](?:[ \t]|$)/.test(content)) return null;
   for (let index = 0; index < content.length; index += 1) {
     const char = content[index];
-    if (char === "#" && index > 0 && /[ \t]/.test(content[index - 1])) return null;
+    if (char === "#" && index > 0 && /[ \t]/.test(content[index - 1])) break;
     if (char !== ":") continue;
     const next = content[index + 1];
     if (next !== undefined && next !== " " && next !== "\t") continue;
@@ -438,6 +440,12 @@ function parseYamlKeyLine(line, invalidKeyEscapeError = defaultInvalidKeyEscapeE
     if (!key) return null;
     return { indent, key, rawValue: content.slice(index + 1) };
   }
+  // Compact `key:value` (no whitespace after the colon) is a plain scalar in YAML,
+  // but the pre-strict parsers read it as a field for simple keys. Keep reading it,
+  // with the same key charset as before, so existing frontmatter such as
+  // `status:active` or `generated:2026-01-01` does not silently lose fields.
+  const compact = content.match(/^([A-Za-z0-9_-]+):(.*)$/);
+  if (compact) return { indent, key: compact[1], rawValue: compact[2] };
   return null;
 }
 

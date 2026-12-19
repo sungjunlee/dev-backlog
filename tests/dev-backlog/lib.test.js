@@ -306,6 +306,35 @@ describe("parseSimpleYaml", () => {
     });
   });
 
+  it("keeps reading compact key:value fields that the pre-strict parser accepted", () => {
+    const parsed = parseSimpleYaml([
+      "generated:2026-01-01",
+      "status:active # note",
+      "started:2026-01-01T10:00:00Z",
+      "url:http://example.com:8080/x",
+      "parent:",
+      "  child:value",
+      "sibling: spaced",
+      "",
+    ].join("\n"));
+    assert.deepEqual(plainMaps(parsed), {
+      generated: "2026-01-01",
+      status: "active",
+      started: "2026-01-01T10:00:00Z",
+      url: "http://example.com:8080/x",
+      parent: { child: "value" },
+      sibling: "spaced",
+    });
+    // A colon followed by whitespace still ends the key first, as in YAML.
+    assert.deepEqual(plainMaps(parseSimpleYaml("a:b: c\n")), { "a:b": "c" });
+    // Compact keys go through the same forbidden and duplicate checks.
+    assert.throws(() => parseSimpleYaml("__proto__:x\n"), /Forbidden YAML key "__proto__"/);
+    assert.throws(
+      () => parseSimpleYaml("status:active\nstatus: completed\n"),
+      /Duplicate YAML key "status"/
+    );
+  });
+
   it("normalizes quoted keys and whitespace before colons for strict checks", () => {
     for (const key of ["__proto__", "constructor", "prototype"]) {
       assert.throws(

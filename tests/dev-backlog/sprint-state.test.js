@@ -364,6 +364,11 @@ describe("frontmatter and sprint discovery", () => {
     assert.equal(isActiveSprint("---\r\nstatus: active \r\n---\r\n"), true);
     assert.equal(isActiveSprint("---\nstatus: completed\n---\n"), false);
     assert.equal(isActiveSprint("status: active\n"), false);
+    assert.equal(isActiveSprint("---\nstatus:active\n---\n"), true);
+    assert.deepEqual(
+      { ...parseFrontmatter("---\nstatus:active\nstarted:2026-01-01\n---\n") },
+      { status: "active", started: "2026-01-01" }
+    );
   });
 
   it("strips one leading UTF-8 BOM from frontmatter", () => {

@@ -242,6 +242,16 @@ describe("parseReport", () => {
     );
   });
 
+  it("reads compact key:value frontmatter fields", () => {
+    const frontmatter = parseFrontmatter("---\ngenerated:2026-04-18\nscope:open\n---\n");
+    assert.equal(frontmatter.generated, "2026-04-18");
+    assert.equal(frontmatter.scope, "open");
+    assert.throws(
+      () => parseFrontmatter("---\ngenerated:2026-04-18\ngenerated: 2026-04-19\n---\n"),
+      (error) => /Duplicate frontmatter key "generated" in report/.test(error.message)
+    );
+  });
+
   it("normalizes quoted keys and whitespace before colons", () => {
     for (const key of ["__proto__", "constructor", "prototype"]) {
       assert.throws(
