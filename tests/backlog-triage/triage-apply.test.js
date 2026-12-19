@@ -265,6 +265,21 @@ describe("parseReport", () => {
     );
   });
 
+  it("rejects an unterminated quoted value instead of swallowing the report date", () => {
+    for (const generated of ["2026-01-01", "bad"]) {
+      for (const note of ['note:"unfinished: text', "note: 'unfinished: text"]) {
+        assert.throws(
+          () => parseFrontmatter(`---\n${note}\ngenerated: ${generated}\n---\n`),
+          /Unterminated quoted frontmatter value for key "note" in report/,
+          `${note} / ${generated}`
+        );
+      }
+    }
+    const closed = parseFrontmatter('---\nnote:"finished: text"\ngenerated: 2026-01-01\n---\n');
+    assert.equal(closed.note, "finished: text");
+    assert.equal(resolveReportDate(closed, "2026-12-31T23:59:59.000Z"), "2026-01-01");
+  });
+
   it("normalizes quoted keys and whitespace before colons", () => {
     for (const key of ["__proto__", "constructor", "prototype"]) {
       assert.throws(

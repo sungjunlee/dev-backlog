@@ -493,6 +493,7 @@ function parseSimpleYaml(raw, {
   forbiddenKeyError = (key) => `Forbidden YAML key "${key}" in frontmatter.`,
   duplicateKeyError = (key) => `Duplicate YAML key "${key}" in frontmatter.`,
   invalidKeyEscapeError = defaultInvalidKeyEscapeError,
+  unterminatedQuoteError = (key) => `Unterminated quoted YAML value for key "${key}" in frontmatter.`,
 } = {}) {
   const source = stripBom(raw);
   const root = Object.create(null);
@@ -547,10 +548,16 @@ function parseSimpleYaml(raw, {
     const quote = scalar[0];
     if (!isBlockScalarValue(rawValue) && (quote === "'" || quote === '"') &&
         !quotedScalarCloses(scalar, quote, 1)) {
-      physicalScalar = { kind: "quoted", quote };
+      physicalScalar = { kind: "quoted", quote, key };
     } else {
       physicalScalar = { kind: "opaque", indent };
     }
+  }
+
+  // A quoted scalar still open at the end swallowed every later line; fail loud
+  // instead of silently dropping the keys it consumed.
+  if (physicalScalar && physicalScalar.kind === "quoted") {
+    throw new Error(unterminatedQuoteError(physicalScalar.key));
   }
 
   return root;

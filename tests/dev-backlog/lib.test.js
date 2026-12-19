@@ -212,6 +212,36 @@ describe("parseSimpleYaml", () => {
     assert.equal(parsed.component, "REAL");
   });
 
+  it("rejects a quoted scalar left open until the end of the frontmatter", () => {
+    for (const [source, key] of [
+      ['note:"unfinished: text\ngenerated: 2026-01-01\n', "note"],
+      ["note: 'unfinished: text\ngenerated: bad\n", "note"],
+      ['status: active\nnested:\n  title: "open\n  status: hidden\n', "title"],
+      ['note: "dangling', "note"],
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Unterminated quoted YAML value/.test(error.message) && error.message.includes(`"${key}"`),
+        source
+      );
+    }
+    // Closed multi-line quotes, quoted colons, compact and spaced keys, and block
+    // scalars still parse.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        'note:"closed: text"',
+        "generated :2026-01-01",
+        "multi: 'first",
+        "  last'",
+        "body: |",
+        '  "not a quote opener',
+        "",
+      ].join("\n"))),
+      // Multi-line bodies keep only their first physical line (existing behavior).
+      { note: "closed: text", generated: "2026-01-01", multi: "'first", body: "|" }
+    );
+  });
+
   it("parses inline arrays and strips surrounding quotes", () => {
     const parsed = parseSimpleYaml(
       'scope: ["src/auth/**", "src/authz/**"]\ncomponent: \'MY-COMPONENT\'\n'
