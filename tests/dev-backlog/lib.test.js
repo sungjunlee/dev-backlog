@@ -348,6 +348,172 @@ describe("parseSimpleYaml", () => {
     );
   });
 
+  it("decodes escapes in quoted keys before forbidden and duplicate checks", () => {
+    assert.throws(
+      () => parseSimpleYaml('status: active\n"st\\u0061tus": completed\n'),
+      (error) => /Duplicate YAML key "status"/.test(error.message)
+    );
+    assert.throws(
+      () => parseSimpleYaml('"st\\x61tus": completed\nstatus: active\n'),
+      (error) => /Duplicate YAML key "status"/.test(error.message)
+    );
+    assert.throws(
+      () => parseSimpleYaml('nested:\n  "ch\\U00000069ld": one\n  child: two\n'),
+      (error) => /Duplicate YAML key "child"/.test(error.message)
+    );
+    for (const source of [
+      '"\\u005f_proto__": x\n',
+      '"\\x5f\\x5fproto__": x\n',
+      '"__proto\\u005F\\U0000005f":\n  polluted: yes\n',
+      'nested:\n  "c\\u006fnstructor" : x\n',
+      '"prot\\x6ftype": |\n  status: closed\n',
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Forbidden YAML key/.test(error.message),
+        source
+      );
+    }
+    assert.equal(Object.prototype.polluted, undefined);
+
+    // Single-quoted keys: '' is the only escape, backslashes are literal.
+    assert.throws(
+      () => parseSimpleYaml("\"it's\": a\n'it''s': b\n"),
+      (error) => /Duplicate YAML key "it's"/.test(error.message)
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        "status: active",
+        "'st\\u0061tus': literal backslash key",
+        '"tab\\tkey": 1',
+        '"quote\\"key": 2',
+        '"smile\\ud83d\\ude00": 3',
+        '"": empty',
+        "",
+      ].join("\n"))),
+      {
+        status: "active",
+        "st\\u0061tus": "literal backslash key",
+        "tab\tkey": 1,
+        'quote"key': 2,
+        "smile\u{1F600}": 3,
+        "": "empty",
+      }
+    );
+  });
+
+  it("rejects invalid escape sequences in double-quoted keys", () => {
+    for (const [source, escape] of [
+      ['"st\\qtus": x\n', "\\q"],
+      ['"bad\\u00zz": x\n', "\\u00zz"],
+      ['"short\\u61": x\n', "\\u61"],
+      ['"hex\\xg1": x\n', "\\xg1"],
+      ['"big\\UFFFFFFFF": x\n', "\\UFFFFFFFF"],
+      ['nested:\n  "a\\\'b": x\n', "\\'"],
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Invalid escape sequence/.test(error.message) && error.message.includes(escape),
+        source
+      );
+    }
+    // Escapes in values and inside scalar bodies are not key escapes.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('title: "a\\qb"\nnotes: |\n  "st\\qtus": x\n')),
+      { title: "a\\qb", notes: "|" }
+    );
+  });
+
+  it("recognizes dotted and other plain mapping headers so their bodies stay out of the parent", () => {
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml("generated: 2026-01-01\nreview.notes: |\n  generated: yesterday\n")),
+      { generated: "2026-01-01", "review.notes": "|" }
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml("generated: 2026-01-01\nreview.meta:\n  generated: yesterday\n")),
+      { generated: "2026-01-01", "review.meta": { generated: "yesterday" } }
+    );
+    assert.throws(
+      () => parseSimpleYaml("review.notes: a\nreview.notes: b\n"),
+      (error) => /Duplicate YAML key "review.notes"/.test(error.message)
+    );
+    assert.throws(
+      () => parseSimpleYaml("review.meta:\n  a: 1\nother: x\n\"review.meta\": |\n  text\n"),
+      (error) => /Duplicate YAML key "review.meta"/.test(error.message)
+    );
+
+    for (const indicator of ["|", ">", "|-", ">+", "|2", ">2-", "|+1"]) {
+      for (const header of ["review.notes", "src/app notes", "한글.키", '"quoted.key"', "a:b"]) {
+        const parsed = parseSimpleYaml([
+          "generated: 2026-01-01",
+          `${header}: ${indicator} # body follows`,
+          "  generated: yesterday",
+          "",
+          "    __proto__: not a key",
+          "status: active",
+          "",
+        ].join("\n"));
+        assert.deepEqual(
+          Object.keys(parsed),
+          ["generated", header.replace(/"/g, ""), "status"],
+          `${header}: ${indicator}`
+        );
+      }
+    }
+
+    // Nested headers of every key shape scope their children.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        "status: active",
+        "review meta:",
+        "  status: one",
+        "  deep.er: !!map",
+        "    status: two",
+        "'quoted meta' : &anchor",
+        "  status: three",
+        "status.next: done",
+        "",
+      ].join("\n"))),
+      {
+        status: "active",
+        "review meta": { status: "one", "deep.er": { status: "two" } },
+        "quoted meta": { status: "three" },
+        "status.next": "done",
+      }
+    );
+    assert.throws(
+      () => parseSimpleYaml("review.meta:\n  generated: a\n  generated: b\n"),
+      (error) => /Duplicate YAML key "generated"/.test(error.message)
+    );
+  });
+
+  it("keeps scalar continuations and sequence items out of mapping-key checks", () => {
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        "status: active",
+        "summary: first line",
+        "  status: continuation text",
+        "  status: more continuation text",
+        "items:",
+        "  - name: one",
+        "    status: a",
+        "  - name: two",
+        "    status: b",
+        "flush:",
+        "- status: c",
+        "  name: three",
+        "- status: d",
+        "component: auth",
+        "",
+      ].join("\n"))),
+      { status: "active", summary: "first line", items: {}, flush: {}, component: "auth" }
+    );
+    assert.throws(
+      () => parseSimpleYaml("items:\n  - status: a\nstatus: one\nstatus: two\n"),
+      (error) => /Duplicate YAML key "status"/.test(error.message)
+    );
+  });
+
   it("rejects duplicate keys within the same mapping level", () => {
     assert.throws(
       () => parseSimpleYaml("status: active\nstatus: completed\n"),
@@ -398,7 +564,9 @@ describe("parseSimpleYaml", () => {
   });
 
   it("handles malformed and empty input gracefully", () => {
-    assert.deepEqual(plainMaps(parseSimpleYaml("not valid yaml: [\n")), {});
+    // A plain key may contain spaces; the unterminated flow value stays an opaque string.
+    assert.deepEqual(plainMaps(parseSimpleYaml("not valid yaml: [\n")), { "not valid yaml": "[" });
+    assert.deepEqual(plainMaps(parseSimpleYaml("[not a mapping\n  status: x\n- item: 1\n? explicit\n")), {});
     assert.deepEqual(plainMaps(parseSimpleYaml("")), {});
   });
 

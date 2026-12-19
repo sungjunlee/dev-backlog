@@ -237,6 +237,8 @@ function parseFrontmatterLines(lines) {
   return parseSimpleYaml(lines.slice(1, endIndex).join("\n"), {
     forbiddenKeyError: (key) => `Forbidden frontmatter key "${key}" in report.`,
     duplicateKeyError: (key) => `Duplicate frontmatter key "${key}" in report.`,
+    invalidKeyEscapeError: (escape, rawKey) =>
+      `Invalid escape sequence "${escape}" in double-quoted frontmatter key ${rawKey} in report.`,
   });
 }
 

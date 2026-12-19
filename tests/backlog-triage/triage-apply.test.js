@@ -265,6 +265,55 @@ describe("parseReport", () => {
     );
   });
 
+  it("decodes escaped quoted keys before forbidden and duplicate checks", () => {
+    assert.throws(
+      () => parseFrontmatter('---\nstatus: active\n"st\\u0061tus": completed\n---\n'),
+      (error) => /Duplicate frontmatter key "status" in report/.test(error.message)
+    );
+    assert.throws(
+      () => parseFrontmatter('---\n"\\u005f_proto__": x\n---\n'),
+      (error) => /Forbidden frontmatter key "__proto__" in report/.test(error.message)
+    );
+    assert.throws(
+      () => parseFrontmatter("---\n'it''s': a\n\"it's\": b\n---\n"),
+      (error) => /Duplicate frontmatter key "it's" in report/.test(error.message)
+    );
+    for (const [key, escape] of [['"st\\qtus"', "\\q"], ['"bad\\u00zz"', "\\u00zz"], ['"hex\\x4"', "\\x4"]]) {
+      assert.throws(
+        () => parseFrontmatter(`---\n${key}: x\n---\n`),
+        (error) => /Invalid escape sequence/.test(error.message)
+          && /in report/.test(error.message)
+          && error.message.includes(escape),
+        key
+      );
+    }
+    assert.equal(Object.prototype.polluted, undefined);
+  });
+
+  it("scopes block scalar bodies and nested mappings under dotted headers", () => {
+    const literal = parseFrontmatter("---\ngenerated: 2026-01-01\nreview.notes: |\n  generated: yesterday\n---\n");
+    assert.deepEqual(Object.keys(literal), ["generated", "review.notes"]);
+    assert.equal(literal.generated, "2026-01-01");
+    assert.equal(resolveReportDate(literal, "2026-12-31T23:59:59.000Z"), "2026-01-01");
+
+    const nested = parseFrontmatter("---\ngenerated: 2026-01-01\nreview.meta:\n  generated: yesterday\n---\n");
+    assert.deepEqual(Object.keys(nested), ["generated", "review.meta"]);
+    assert.equal(nested.generated, "2026-01-01");
+    assert.equal(nested["review.meta"].generated, "yesterday");
+
+    for (const indicator of ["|-", ">+", ">", "|2-"]) {
+      const parsed = parseFrontmatter(
+        `---\ngenerated: 2026-01-01\nreview notes/v2: ${indicator}\n  generated: yesterday\n\n  status: x\n---\n`
+      );
+      assert.deepEqual(Object.keys(parsed), ["generated", "review notes/v2"], indicator);
+    }
+
+    assert.throws(
+      () => parseFrontmatter("---\nreview.notes: a\nreview.notes: b\n---\n"),
+      (error) => /Duplicate frontmatter key "review.notes" in report/.test(error.message)
+    );
+  });
+
   it("ignores comments, block scalars, and nested mappings when checking duplicate root keys", () => {
     const parsed = parseFrontmatter([
       "---",

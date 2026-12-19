@@ -337,7 +337,60 @@ function hasOwn(object, key) {
   return object != null && Object.prototype.hasOwnProperty.call(object, key);
 }
 
-function parseYamlKeyLine(line) {
+const YAML_SIMPLE_KEY_ESCAPES = new Map([
+  ["0", "\0"], ["a", "\x07"], ["b", "\b"], ["t", "\t"], ["\t", "\t"], ["n", "\n"],
+  ["v", "\v"], ["f", "\f"], ["r", "\r"], ["e", "\x1b"], [" ", " "], ['"', '"'],
+  ["/", "/"], ["\\", "\\"], ["N", "\x85"], ["_", "\xa0"], ["L", " "], ["P", " "],
+]);
+const YAML_HEX_KEY_ESCAPES = new Map([["x", 2], ["u", 4], ["U", 8]]);
+// Characters that cannot start a plain (unquoted) YAML scalar, so cannot start a plain key.
+const YAML_PLAIN_KEY_FORBIDDEN_START = new Set("[]{},#&*!|>'\"%@`");
+
+function defaultInvalidKeyEscapeError(escape, rawKey) {
+  return `Invalid escape sequence "${escape}" in double-quoted YAML key ${rawKey} in frontmatter.`;
+}
+
+/**
+ * Decode the body of a double-quoted YAML key (YAML 1.2 escapes). Keys are compared
+ * decoded, so `"status"` is `status`. An unknown or malformed escape throws
+ * instead of leaving a key whose identity this parser and a real YAML parser would
+ * disagree on.
+ */
+function decodeDoubleQuotedYamlKey(inner, rawKey, invalidKeyEscapeError) {
+  let out = "";
+  for (let index = 0; index < inner.length; index += 1) {
+    const char = inner[index];
+    if (char !== "\\") {
+      out += char;
+      continue;
+    }
+    const code = inner[index + 1];
+    if (code !== undefined && YAML_SIMPLE_KEY_ESCAPES.has(code)) {
+      out += YAML_SIMPLE_KEY_ESCAPES.get(code);
+      index += 1;
+      continue;
+    }
+    const width = code === undefined ? undefined : YAML_HEX_KEY_ESCAPES.get(code);
+    const hex = width === undefined ? "" : inner.slice(index + 2, index + 2 + width);
+    const codePoint = hex.length === width && /^[0-9A-Fa-f]+$/.test(hex) ? parseInt(hex, 16) : NaN;
+    if (!(codePoint <= 0x10ffff)) {
+      throw new Error(invalidKeyEscapeError(`\\${code ?? ""}${hex}`, rawKey));
+    }
+    out += String.fromCodePoint(codePoint);
+    index += 1 + width;
+  }
+  // JSON-style surrogate halves (two \\u escapes) concatenate into the literal character.
+  return out;
+}
+
+/**
+ * Recognize one `key: value` mapping header. Returns null for any line that is not
+ * a mapping header (sequence items, flow collections, explicit `?` keys, stray text).
+ * Plain keys follow YAML: anything up to the first `:` followed by whitespace or end
+ * of line (dots, slashes, spaces, non-ASCII all allowed). Quoted keys are returned
+ * decoded so forbidden-key and duplicate-key checks see the real key.
+ */
+function parseYamlKeyLine(line, invalidKeyEscapeError = defaultInvalidKeyEscapeError) {
   const indent = line.match(/^\s*/)[0].length;
   const content = line.slice(indent);
   if (!content) return null;
@@ -363,29 +416,53 @@ function parseYamlKeyLine(line) {
       }
     }
     if (end === -1) return null;
-    const rest = content.slice(end + 1).match(/^[ \t]*:(.*)$/);
+    const rest = content.slice(end + 1).match(/^[ \t]*:((?:[ \t].*)?)$/);
     if (!rest) return null;
-    const key = stripQuotes(content.slice(0, end + 1));
-    if (!key) return null;
+    const rawKey = content.slice(0, end + 1);
+    const inner = rawKey.slice(1, -1);
+    const key = quote === "'"
+      ? inner.replace(/''/g, "'")
+      : decodeDoubleQuotedYamlKey(inner, rawKey, invalidKeyEscapeError);
     return { indent, key, rawValue: rest[1] || "" };
   }
 
-  const match = content.match(/^([A-Za-z0-9_-]+)[ \t]*:(.*)$/);
-  if (!match) return null;
-  return { indent, key: match[1], rawValue: match[2] || "" };
+  if (YAML_PLAIN_KEY_FORBIDDEN_START.has(content[0])) return null;
+  if (/^[-?:](?:[ \t]|$)/.test(content)) return null;
+  for (let index = 0; index < content.length; index += 1) {
+    const char = content[index];
+    if (char === "#" && index > 0 && /[ \t]/.test(content[index - 1])) return null;
+    if (char !== ":") continue;
+    const next = content[index + 1];
+    if (next !== undefined && next !== " " && next !== "\t") continue;
+    const key = content.slice(0, index).trimEnd();
+    if (!key) return null;
+    return { indent, key, rawValue: content.slice(index + 1) };
+  }
+  return null;
+}
+
+// A value made only of node properties (`!!map`, `&anchor`) still opens a nested mapping.
+function isMappingHeaderValue(rawValue) {
+  const value = stripYamlSeparationComment(rawValue).trim();
+  return !value || /^[&!]\S*(?:\s+[&!]\S*)*$/.test(value);
 }
 
 function parseSimpleYaml(raw, {
   forbiddenKeyError = (key) => `Forbidden YAML key "${key}" in frontmatter.`,
   duplicateKeyError = (key) => `Duplicate YAML key "${key}" in frontmatter.`,
+  invalidKeyEscapeError = defaultInvalidKeyEscapeError,
 } = {}) {
   const source = stripBom(raw);
   const root = Object.create(null);
   const stack = [{ indent: -1, value: root }];
+  // `opaque`: lines indented deeper than `indent` belong to a scalar body (block
+  // scalar, multi-line plain scalar) or to a construct this parser does not model
+  // (sequence item, flow collection), so they are never read as mapping keys.
+  // `quoted`: inside a multi-line quoted scalar until its closing quote.
   let physicalScalar = null;
 
   for (const line of source.split(/\r?\n/)) {
-    if (physicalScalar && physicalScalar.kind === "block") {
+    if (physicalScalar && physicalScalar.kind === "opaque") {
       if (!line.trim()) continue;
       const indent = line.match(/^\s*/)[0].length;
       if (indent > physicalScalar.indent) continue;
@@ -396,8 +473,11 @@ function parseSimpleYaml(raw, {
     }
     if (!line.trim() || line.trimStart().startsWith("#")) continue;
 
-    const parsedLine = parseYamlKeyLine(line);
-    if (!parsedLine) continue;
+    const parsedLine = parseYamlKeyLine(line, invalidKeyEscapeError);
+    if (!parsedLine) {
+      physicalScalar = { kind: "opaque", indent: line.match(/^\s*/)[0].length };
+      continue;
+    }
 
     const { indent, key, rawValue } = parsedLine;
 
@@ -413,7 +493,7 @@ function parseSimpleYaml(raw, {
     if (hasOwn(parent, key)) {
       throw new Error(duplicateKeyError(key));
     }
-    if (!stripYamlSeparationComment(rawValue).trim()) {
+    if (isMappingHeaderValue(rawValue)) {
       const child = Object.create(null);
       parent[key] = child;
       stack.push({ indent, value: child });
@@ -421,14 +501,13 @@ function parseSimpleYaml(raw, {
     }
 
     parent[key] = parseYamlScalar(rawValue);
-    if (isBlockScalarValue(rawValue)) {
-      physicalScalar = { kind: "block", indent };
+    const scalar = stripYamlSeparationComment(rawValue).trimStart();
+    const quote = scalar[0];
+    if (!isBlockScalarValue(rawValue) && (quote === "'" || quote === '"') &&
+        !quotedScalarCloses(scalar, quote, 1)) {
+      physicalScalar = { kind: "quoted", quote };
     } else {
-      const scalar = stripYamlSeparationComment(rawValue).trimStart();
-      const quote = scalar[0];
-      if ((quote === "'" || quote === '"') && !quotedScalarCloses(scalar, quote, 1)) {
-        physicalScalar = { kind: "quoted", quote };
-      }
+      physicalScalar = { kind: "opaque", indent };
     }
   }
 
