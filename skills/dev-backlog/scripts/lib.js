@@ -504,16 +504,20 @@ function parseSimpleYaml(raw, {
   // `opaque`: lines indented deeper than `indent` belong to a scalar body (block
   // scalar, multi-line plain scalar) or to a construct this parser does not model
   // (sequence item, flow collection), so they are never read as mapping keys.
-  // `quoted`: inside a multi-line quoted scalar until its closing quote.
+  // `quoted`: only deeper lines may continue or close a multi-line quoted scalar.
   let physicalScalar = null;
 
   for (const line of source.split(/\r?\n/)) {
+    if (!line.trim()) continue;
     if (physicalScalar && physicalScalar.kind === "opaque") {
-      if (!line.trim()) continue;
       const indent = line.match(/^\s*/)[0].length;
       if (indent > physicalScalar.indent) continue;
       physicalScalar = null;
     } else if (physicalScalar && physicalScalar.kind === "quoted") {
+      // Check indentation first so a sibling or parent key cannot supply the closing quote.
+      if (line.match(/^\s*/)[0].length <= physicalScalar.indent) {
+        throw new Error(unterminatedQuoteError(physicalScalar.key));
+      }
       const closeIndex = quotedScalarCloseIndex(line, physicalScalar.quote);
       if (closeIndex === -1) continue;
       // Only whitespace or a comment may follow the closing quote; anything else
@@ -524,7 +528,7 @@ function parseSimpleYaml(raw, {
       physicalScalar = null;
       continue;
     }
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (line.trimStart().startsWith("#")) continue;
 
     const parsedLine = parseYamlKeyLine(line, invalidKeyEscapeError);
     if (!parsedLine) {
@@ -562,14 +566,13 @@ function parseSimpleYaml(raw, {
     const wrappedOnOneLine = scalar.length >= 2 && scalar.endsWith(quote);
     if (!isBlockScalarValue(rawValue) && (quote === "'" || quote === '"') &&
         !wrappedOnOneLine && quotedScalarCloseIndex(scalar, quote, 1) === -1) {
-      physicalScalar = { kind: "quoted", quote, key };
+      physicalScalar = { kind: "quoted", quote, key, indent };
     } else {
       physicalScalar = { kind: "opaque", indent };
     }
   }
 
-  // A quoted scalar still open at the end swallowed every later line; fail loud
-  // instead of silently dropping the keys it consumed.
+  // A blank line cannot close an open quote at the end of the frontmatter.
   if (physicalScalar && physicalScalar.kind === "quoted") {
     throw new Error(unterminatedQuoteError(physicalScalar.key));
   }

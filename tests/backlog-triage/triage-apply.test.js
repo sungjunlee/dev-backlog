@@ -280,7 +280,7 @@ describe("parseReport", () => {
       for (const [note, scope] of [['note:"unfinished: text', 'scope: "open"'], ["note: 'unfinished: text", "scope: 'open'"]]) {
         assert.throws(
           () => parseFrontmatter(`---\n${note}\ngenerated: ${generated}\n${scope}\n---\n`),
-          /Unexpected text after the closing quote of the multi-line frontmatter value for key "note" in report/,
+          /Unterminated quoted frontmatter value for key "note" in report/,
           `${note} / ${generated} / ${scope}`
         );
       }

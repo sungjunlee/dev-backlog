@@ -244,8 +244,8 @@ describe("parseSimpleYaml", () => {
 
   it("rejects text after the closing quote of a multi-line quoted scalar", () => {
     for (const source of [
-      'note: "unfinished: text\ngenerated: 2026-01-01\nscope: "open"\n',
-      "note: 'unfinished: text\ngenerated: bad\nscope: 'open'\n",
+      'note: "unfinished: text\n  scope: "open"\n',
+      "note: 'unfinished: text\n  scope: 'open'\n",
       'note: "first\n  last" trailing\n',
     ]) {
       assert.throws(
