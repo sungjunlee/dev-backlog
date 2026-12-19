@@ -201,6 +201,16 @@ function validateSprintDestination(sprintsDir, fsApi = fs) {
   }
 }
 
+// Derive the frontmatter day and filename month from the same UTC calendar
+// date so timezone offsets can never split `started` from the YYYY-MM prefix.
+function deriveSprintDates(today = new Date()) {
+  const started = today.toISOString().slice(0, 10);
+  return {
+    started,
+    datePrefix: started.slice(0, 7),
+  };
+}
+
 function createSprintFile({
   topic, milestone, component, scope,
   sprintsDir = defaultSprintsDir(),
@@ -217,8 +227,7 @@ function createSprintFile({
   }
   validateSprintDestination(sprintsDir);
 
-  const started = today.toISOString().slice(0, 10);
-  const datePrefix = started.slice(0, 7);
+  const { started, datePrefix } = deriveSprintDates(today);
   const topicSlug = slugify(topic) || "sprint";
   const sprintFile = path.join(sprintsDir, `${datePrefix}-${topicSlug}.md`);
   const linkStat = lstatIfPresent(sprintFile);
@@ -295,6 +304,7 @@ module.exports = {
   listActiveSprintFiles,
   checkTrackDisjointness,
   validateSprintDestination,
+  deriveSprintDates,
   createSprintFile,
   printResult,
 };

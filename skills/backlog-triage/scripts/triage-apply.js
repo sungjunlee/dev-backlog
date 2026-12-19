@@ -63,7 +63,47 @@ function assertGitHubAuthority(backlogDir) {
 }
 
 function usage() {
-  return "Usage: triage-apply.js <report.md> [--apply] [--yes] [--json]";
+  return "Usage: triage-apply.js <report.md> [--apply] [--yes] [--json] [--log-date YYYY-MM-DD]";
+}
+
+function isValidCalendarDate(date) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed = new Date(`${date}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
+}
+
+function normalizeLogDate(value) {
+  const text = String(value ?? "");
+  return isValidCalendarDate(text) ? text : undefined;
+}
+
+function parseFrontmatterLogDate(value) {
+  const text = String(value ?? "").trim();
+  if (!text) return undefined;
+  const match = text.match(
+    /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/
+  );
+  if (!match) return undefined;
+  const [, date, hourText, minuteText, secondText, zone] = match;
+  if (!isValidCalendarDate(date)) return undefined;
+  if (hourText === undefined) return date;
+  if (Number(hourText) > 23 || Number(minuteText) > 59) return undefined;
+  if (secondText !== undefined && Number(secondText) > 59) return undefined;
+  if (zone && zone !== "Z") {
+    const offset = zone.match(/^([+-])(\d{2}):?(\d{2})$/);
+    if (!offset) return undefined;
+    const offsetHours = Number(offset[2]);
+    const offsetMinutes = Number(offset[3]);
+    if (
+      offsetMinutes > 59
+      || offsetHours > 14
+      || (offsetHours === 14 && offsetMinutes !== 0)
+    ) {
+      return undefined;
+    }
+  }
+  if (Number.isNaN(Date.parse(text))) return undefined;
+  return date;
 }
 
 function parseArgs(args) {
@@ -89,6 +129,23 @@ function parseArgs(args) {
 
     if (arg === "--json") {
       options.json = true;
+      continue;
+    }
+
+    if (arg === "--log-date" || arg.startsWith("--log-date=")) {
+      const rawValue = arg === "--log-date" ? args[index + 1] : arg.slice("--log-date=".length);
+      if (!rawValue || (arg === "--log-date" && rawValue.startsWith("--"))) {
+        return { ...options, error: `Missing value for --log-date. ${usage()}` };
+      }
+      const logDate = normalizeLogDate(rawValue);
+      if (!logDate) {
+        return {
+          ...options,
+          error: `Invalid --log-date: ${rawValue}. Expected YYYY-MM-DD. ${usage()}`,
+        };
+      }
+      options.logDate = logDate;
+      if (arg === "--log-date") index += 1;
       continue;
     }
 
@@ -1188,6 +1245,28 @@ function preflightApplyLog(logPath, appendFile = fs.appendFileSync, mkdir = fs.m
   }
 }
 
+const DEDUPE_LOG_RESULTS = new Set([
+  "already-applied",
+  "skipped-pending",
+  "skipped-unknown-verb",
+]);
+
+function outcomeLogKey(verb, issueNumber, args, result) {
+  if (typeof verb !== "string" || !Number.isInteger(issueNumber)) return undefined;
+  const normalizedArgs = normalizeArgs(args || {});
+  return `${buildActionKey({ verb, issueNumber, args: args || {}, normalizedArgs })}|${result}`;
+}
+
+function collectRecordedOutcomeKeys(entries) {
+  const keys = new Set();
+  for (const entry of entries) {
+    if (!isPlainObject(entry) || !DEDUPE_LOG_RESULTS.has(entry.result)) continue;
+    const key = outcomeLogKey(entry.verb, entry.issue, entry.args, entry.result);
+    if (key) keys.add(key);
+  }
+  return keys;
+}
+
 function buildLogEntry(action, result, ghArgv, timestamp, extra = {}) {
   const entry = {
     timestamp,
@@ -1205,13 +1284,39 @@ function buildLogEntry(action, result, ghArgv, timestamp, extra = {}) {
   return entry;
 }
 
-function resolveReportDate(frontmatter, nowIso) {
-  const generated = String(frontmatter.generated || "").trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(generated)) {
-    return generated;
+function resolveReportDate(frontmatter, nowIso, explicitLogDate) {
+  if (explicitLogDate !== undefined && explicitLogDate !== null) {
+    const explicit = normalizeLogDate(explicitLogDate);
+    if (!explicit) {
+      throw new Error(
+        `Invalid --log-date: ${explicitLogDate}. Expected YYYY-MM-DD.`
+      );
+    }
+    return explicit;
   }
-  if (/^\d{4}-\d{2}-\d{2}T/.test(generated)) {
-    return generated.slice(0, 10);
+  const source = isPlainObject(frontmatter) ? frontmatter : {};
+  for (const key of ["generated", "date"]) {
+    // Presence, not truthiness: a declared-but-blank date key must fail loud
+    // instead of falling through to the wall clock (which would move the apply
+    // log, and its rerun idempotence, across midnight).
+    if (!Object.prototype.hasOwnProperty.call(source, key)) continue;
+    const raw = source[key];
+    const candidate = raw === undefined || raw === null ? "" : String(raw).trim();
+    if (!candidate) {
+      throw new Error(
+        `Invalid report frontmatter ${key} date: value is empty. `
+        + "Expected YYYY-MM-DD or a valid ISO-8601 timestamp; "
+        + `remove the ${key} key or pass --log-date to choose the date explicitly.`
+      );
+    }
+    const date = parseFrontmatterLogDate(candidate);
+    if (!date) {
+      throw new Error(
+        `Invalid report frontmatter ${key} date: ${JSON.stringify(candidate)}. `
+        + "Expected YYYY-MM-DD or a valid ISO-8601 timestamp."
+      );
+    }
+    return date;
   }
   return String(nowIso).slice(0, 10);
 }
@@ -1264,7 +1369,16 @@ function ensureApplyAllowed(options, deps) {
 function recordLog(logPath, action, result, ghArgv, deps, extra = {}) {
   const timestamp = deps.now();
   const entry = buildLogEntry(action, result, ghArgv, timestamp, extra);
+  const dedupeKey = DEDUPE_LOG_RESULTS.has(result)
+    ? outcomeLogKey(action.verb, action.issueNumber, action.args, result)
+    : undefined;
+  if (dedupeKey && deps.recordedOutcomeKeys && deps.recordedOutcomeKeys.has(dedupeKey)) {
+    return entry;
+  }
   appendLogLine(logPath, entry, deps.appendFile, deps.mkdir);
+  if (dedupeKey && deps.recordedOutcomeKeys) {
+    deps.recordedOutcomeKeys.add(dedupeKey);
+  }
   return entry;
 }
 
@@ -1593,17 +1707,18 @@ function execute(argv = process.argv.slice(2), deps = {}) {
 
   let logPath;
   let appliedCommandsByAction = new Map();
+  let recordedOutcomeKeys = new Set();
   let providerRunGh;
   if (options.apply) {
     providerRunGh = deps.runGh
       || ((argvToRun) => runGh(argvToRun, { execFile: deps.execFile || execFileSync }));
 
-    const reportDate = resolveReportDate(report.frontmatter, now());
-    logPath = resolveLogPath(reportDate, cwd);
-
     try {
+      const reportDate = resolveReportDate(report.frontmatter, now(), options.logDate);
+      logPath = resolveLogPath(reportDate, cwd);
       const logState = readApplyLog(logPath, deps.readFile || fs.readFileSync);
       appliedCommandsByAction = logState.appliedCommandsByAction;
+      recordedOutcomeKeys = collectRecordedOutcomeKeys(logState.entries);
       preflightApplyLog(
         logPath,
         deps.appendFile || fs.appendFileSync,
@@ -1619,6 +1734,7 @@ function execute(argv = process.argv.slice(2), deps = {}) {
 
   const effectDeps = {
     now,
+    recordedOutcomeKeys,
     runGh: options.apply
       ? providerRunGh
       : deps.runGh || ((argvToRun) => runGh(argvToRun, { execFile: deps.execFile || execFileSync })),

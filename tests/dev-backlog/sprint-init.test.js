@@ -346,6 +346,39 @@ describe("createSprintFile", () => {
     }
   });
 
+  it("derives both filename month and started day from the UTC date at a month rollover (TZ-boundary)", () => {
+    // 2027-01-01T00:30:00Z is still 2026-12-31 16:30 in Los Angeles (UTC-8),
+    // while UTC and KST (UTC+9) are already on 2027-01-01.
+    const today = new Date("2027-01-01T00:30:00Z");
+    const script = [
+      "const path = require('path');",
+      `const { createSprintFile } = require(${JSON.stringify(path.join(SKILL_SCRIPTS, "sprint-init.js"))});`,
+      "const result = createSprintFile({",
+      "  topic: 'rollover', milestone: 'M',",
+      `  sprintsDir: process.argv[1], today: new Date(${JSON.stringify(today.toISOString())}),`,
+      "});",
+      "process.stdout.write(JSON.stringify({",
+      "  sprintFile: path.basename(result.sprintFile),",
+      "  started: result.started,",
+      "  content: result.content,",
+      "}));",
+    ].join("\n");
+
+    for (const tz of ["UTC", "Asia/Seoul", "America/Los_Angeles"]) {
+      const dir = path.join(tmpDir, `rollover-${tz.replace("/", "-")}`);
+      const run = spawnSync(process.execPath, ["-e", script, dir], {
+        env: { ...process.env, TZ: tz },
+        encoding: "utf8",
+      });
+      assert.equal(run.status, 0, run.stderr);
+      const result = JSON.parse(run.stdout);
+      assert.equal(result.sprintFile, "2027-01-rollover.md", tz);
+      assert.equal(result.started, "2027-01-01", tz);
+      assert.equal(result.sprintFile.slice(0, 7), result.started.slice(0, 7), tz);
+      assert.match(result.content, /^started: 2027-01-01$/m, tz);
+    }
+  });
+
   it("writes sprint file and returns structured result", () => {
     const result = createSprintFile({
       topic: "auth-system",
