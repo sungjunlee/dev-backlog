@@ -404,6 +404,30 @@ describe("createSprintFile", () => {
     assert.match(second.content, /^# 결제 시스템$/m);
   });
 
+  it("creates distinct sprint files for mixed-script topics sharing an ASCII token", () => {
+    const today = new Date("2026-04-05T09:00:00Z");
+    const first = createSprintFile({
+      topic: "v2 인증 시스템",
+      milestone: "v2 인증 시스템",
+      sprintsDir: tmpDir,
+      today,
+    });
+    const second = createSprintFile({
+      topic: "v2 결제 시스템",
+      milestone: "v2 결제 시스템",
+      sprintsDir: tmpDir,
+      today,
+    });
+
+    assert.notEqual(first.sprintFile, second.sprintFile);
+    assert.match(path.basename(first.sprintFile), /^2026-04-v2-[0-9a-f]{8}\.md$/);
+    assert.match(path.basename(second.sprintFile), /^2026-04-v2-[0-9a-f]{8}\.md$/);
+    assert.ok(fs.existsSync(first.sprintFile));
+    assert.ok(fs.existsSync(second.sprintFile));
+    assert.match(first.content, /^# v2 인증 시스템$/m);
+    assert.match(second.content, /^# v2 결제 시스템$/m);
+  });
+
   it("never reads GitHub: no milestone seeding since #445", () => {
     const result = createSprintFile({
       topic: "no-network",

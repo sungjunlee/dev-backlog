@@ -57,8 +57,24 @@ describe("slugify", () => {
     assert.equal(slugify("결제 시스템"), "sprint-02d8de12");
   });
 
-  it("handles mixed ASCII and non-ASCII", () => {
-    assert.equal(slugify("OAuth2 인증"), "oauth2");
+  it("keeps mixed ASCII and non-ASCII topics distinct with an ASCII-safe hash suffix", () => {
+    const oauth = slugify("OAuth2 인증");
+    assert.match(oauth, /^oauth2-[0-9a-f]{8}$/);
+    assert.equal(slugify("OAuth2 인증".normalize("NFD")), oauth);
+
+    const auth = slugify("v2 인증 시스템");
+    const billing = slugify("v2 결제 시스템");
+    assert.match(auth, /^v2-[0-9a-f]{8}$/);
+    assert.match(billing, /^v2-[0-9a-f]{8}$/);
+    assert.notEqual(auth, billing);
+    assert.notEqual(slugify("API 인증 개선"), slugify("API 결제 개선"));
+    assert.notEqual(slugify("1분기 인증"), slugify("1분기 결제"));
+  });
+
+  it("keeps pure-ASCII topics byte-identical to their historical slugs", () => {
+    assert.equal(slugify("API auth v2"), "api-auth-v2");
+    assert.equal(slugify("hello@world!"), "hello-world");
+    assert.equal(slugify("OAuth2 (flow)"), "oauth2-flow");
   });
 
   it("returns empty for empty or whitespace-only input", () => {

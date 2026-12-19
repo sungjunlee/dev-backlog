@@ -33,13 +33,28 @@ function stripBom(text) {
   return String(text ?? "").replace(/^\uFEFF/, "");
 }
 
+function hasNonAsciiLetterOrDigit(text) {
+  for (const char of text) {
+    if (char.codePointAt(0) > 0x7f && /[\p{L}\p{N}]/u.test(char)) return true;
+  }
+  return false;
+}
+
+// Canonical spelling for the hash fallback: trim, collapse whitespace, and
+// lowercase so trivially different spellings of one topic share one slug.
+function slugHash(text) {
+  const canonical = text.trim().replace(/\s+/g, " ").toLowerCase();
+  return crypto.createHash("sha1").update(canonical).digest("hex").slice(0, 8);
+}
+
 /**
  * Deterministic ASCII filename slug.
- * NFC-normalize, then keep ASCII letters/digits with single-hyphen separators
- * (existing English/ASCII inputs keep their historical output). When that slug
- * would be empty for non-empty text (e.g. a Korean-only topic), return
- * `sprint-<sha1(NFC text)[0..8]>` so distinct topics never collide on one
- * filename. Empty/whitespace-only input still returns "".
+ * NFC-normalize, then keep ASCII letters/digits with single-hyphen separators.
+ * Pure-ASCII inputs keep their historical output. Mixed-script topics that
+ * dropped non-ASCII letters/digits (e.g. "v2 인증 시스템") append
+ * `-<sha1(canonical NFC text)[0..8]>` so distinct topics never collide on one
+ * filename. Text with no ASCII letters/digits returns `sprint-<sha8>`; empty or
+ * whitespace-only input still returns "".
  */
 function slugify(text) {
   const nfcText = stripBom(text == null ? "" : text).normalize("NFC");
@@ -48,15 +63,16 @@ function slugify(text) {
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
     .toLowerCase();
-  if (ascii) return ascii;
+  if (ascii) {
+    return hasNonAsciiLetterOrDigit(nfcText) ? `${ascii}-${slugHash(nfcText)}` : ascii;
+  }
   if (!nfcText.trim()) return "";
-  const digest = crypto.createHash("sha1").update(nfcText).digest("hex").slice(0, 8);
-  return `sprint-${digest}`;
+  return `sprint-${slugHash(nfcText)}`;
 }
 
-// Comparison key for component/scope overlap: canonical composition + case
-// folding for APFS/Windows case aliases and NFC/NFD spellings. Display values
-// stay untouched.
+// Comparison key for component/scope overlap: canonical composition + simple
+// lowercase for NFC/NFD spellings and common APFS/Windows case aliases.
+// Display values stay untouched.
 function normalizeComparisonText(text) {
   return text.normalize("NFC").toLowerCase();
 }
