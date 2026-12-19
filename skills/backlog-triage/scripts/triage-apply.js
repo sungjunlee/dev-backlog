@@ -35,6 +35,7 @@ const SUPPORTED_VERBS = new Set([
   "set-priority",
   "assign-milestone",
 ]);
+const FORBIDDEN_FRONTMATTER_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 const UNKNOWN_PRIORITY_PLACEHOLDER = "priority:<existing-if-any>";
 
 // The triage writer is intentionally the only shipped script that reads the
@@ -222,14 +223,14 @@ function markdownSourceLines(text) {
 }
 
 function parseFrontmatterLines(lines) {
-  if ((lines[0] ?? "") !== "---") return {};
+  if ((lines[0] ?? "") !== "---") return Object.create(null);
 
   const endIndex = lines.indexOf("---", 1);
   if (endIndex === -1) {
     throw new Error("Malformed report: frontmatter block is missing its closing --- marker.");
   }
 
-  const frontmatter = {};
+  const frontmatter = Object.create(null);
   for (let index = 1; index < endIndex; index += 1) {
     const line = lines[index];
     const separatorIndex = line.indexOf(":");
@@ -237,9 +238,14 @@ function parseFrontmatterLines(lines) {
 
     const key = line.slice(0, separatorIndex).trim();
     const value = line.slice(separatorIndex + 1).trim();
-    if (key) {
-      frontmatter[key] = value;
+    if (!key) continue;
+    if (FORBIDDEN_FRONTMATTER_KEYS.has(key)) {
+      throw new Error(`Forbidden frontmatter key "${key}" in report.`);
     }
+    if (Object.prototype.hasOwnProperty.call(frontmatter, key)) {
+      throw new Error(`Duplicate frontmatter key "${key}" in report.`);
+    }
+    frontmatter[key] = value;
   }
 
   return frontmatter;

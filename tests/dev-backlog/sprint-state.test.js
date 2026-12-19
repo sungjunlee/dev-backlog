@@ -339,11 +339,11 @@ started: 2026-07-01
 describe("frontmatter and sprint discovery", () => {
   it("parses CRLF frontmatter and treats missing or unterminated blocks as empty", () => {
     assert.deepEqual(
-      parseFrontmatter('---\r\nstatus: active\r\ncomponent: "auth"\r\n---\r\n\r\n## Plan\r\n'),
+      { ...parseFrontmatter('---\r\nstatus: active\r\ncomponent: "auth"\r\n---\r\n\r\n## Plan\r\n') },
       { status: "active", component: "auth" }
     );
-    assert.deepEqual(parseFrontmatter("status: active\n"), {});
-    assert.deepEqual(parseFrontmatter("---\nstatus: active\n"), {});
+    assert.deepEqual({ ...parseFrontmatter("status: active\n") }, {});
+    assert.deepEqual({ ...parseFrontmatter("---\nstatus: active\n") }, {});
     assert.equal(isActiveSprint("---\r\nstatus: active \r\n---\r\n"), true);
     assert.equal(isActiveSprint("---\nstatus: completed\n---\n"), false);
     assert.equal(isActiveSprint("status: active\n"), false);
@@ -351,11 +351,40 @@ describe("frontmatter and sprint discovery", () => {
 
   it("strips one leading UTF-8 BOM from frontmatter", () => {
     const content = '\uFEFF---\nstatus: active\ncomponent: "auth"\n---\n\n## Plan\n- [ ] #1 Next\n';
-    assert.deepEqual(parseFrontmatter(content), {
+    const parsed = parseFrontmatter(content);
+    assert.equal(Object.getPrototypeOf(parsed), null);
+    assert.deepEqual({ ...parsed }, {
       status: "active",
       component: "auth",
     });
     assert.equal(isActiveSprint(content), true);
+  });
+
+  it("returns null-prototype frontmatter and rejects forbidden or duplicate keys", () => {
+    const empty = parseFrontmatter("no frontmatter here\n");
+    assert.equal(Object.getPrototypeOf(empty), null);
+    assert.equal(empty.status, undefined);
+
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.throws(
+        () => parseFrontmatter(`---\n${key}: value\n---\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        key
+      );
+      assert.throws(
+        () => parseFrontmatter(`---\nnested:\n  ${key}: value\n---\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        `nested.${key}`
+      );
+    }
+    assert.throws(
+      () => parseFrontmatter("---\nstatus: active\nstatus: completed\n---\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("status")
+    );
+    assert.throws(
+      () => parseFrontmatter("\uFEFF---\nnested:\n  component: auth\n  component: billing\n---\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("component")
+    );
   });
 
   it("filters ENOENT stat failures but propagates other discovery errors", () => {

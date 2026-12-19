@@ -195,7 +195,9 @@ describe("parseReport", () => {
       "---",
     ].join("\n");
     assert.equal(parseFrontmatter(`\uFEFF${frontmatter}`).generated, "2026-04-18");
-    assert.deepEqual(parseFrontmatter(`\uFEFF\uFEFF${frontmatter}`), {});
+    const doubleBom = parseFrontmatter(`\uFEFF\uFEFF${frontmatter}`);
+    assert.equal(Object.getPrototypeOf(doubleBom), null);
+    assert.deepEqual(Object.keys(doubleBom), []);
 
     const report = [
       frontmatter,
@@ -210,8 +212,34 @@ describe("parseReport", () => {
     assert.equal(single.anchors[0].anchorLine, 5);
 
     const double = parseReport(`\uFEFF\uFEFF${report}`);
-    assert.deepEqual(double.frontmatter, {});
+    assert.equal(Object.getPrototypeOf(double.frontmatter), null);
+    assert.deepEqual(Object.keys(double.frontmatter), []);
     assert.equal(double.anchors.length, 1);
+  });
+
+  it("uses null-prototype frontmatter and rejects forbidden or duplicate keys", () => {
+    const parsed = parseFrontmatter("---\ngenerated: 2026-04-18\n---\n");
+    assert.equal(Object.getPrototypeOf(parsed), null);
+    assert.equal(parsed.generated, "2026-04-18");
+    assert.equal(resolveReportDate(parsed, "2026-12-31T23:59:59.000Z"), "2026-04-18");
+
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.throws(
+        () => parseFrontmatter(`---\n${key}: value\n---\n`),
+        (error) => /Forbidden frontmatter key/.test(error.message) && error.message.includes(key),
+        key
+      );
+    }
+    assert.throws(
+      () => parseFrontmatter("---\ngenerated: 2026-04-18\ngenerated: 2026-04-19\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message)
+        && error.message.includes("generated")
+    );
+    assert.throws(
+      () => parseFrontmatter("\uFEFF---\ngenerated: 2026-04-18\ngenerated: 2026-04-19\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message)
+        && error.message.includes("generated")
+    );
   });
 
   it("does not enforce the retired dev-backlog AC-marker protocol", () => {

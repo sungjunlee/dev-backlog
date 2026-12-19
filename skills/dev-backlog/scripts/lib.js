@@ -333,9 +333,13 @@ function quotedScalarCloses(text, quote, start = 0) {
 }
 const DANGEROUS_YAML_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
+function hasOwn(object, key) {
+  return object != null && Object.prototype.hasOwnProperty.call(object, key);
+}
+
 function parseSimpleYaml(raw) {
   const source = stripBom(raw);
-  const root = {};
+  const root = Object.create(null);
   const stack = [{ indent: -1, value: root }];
   let physicalScalar = null;
 
@@ -358,30 +362,22 @@ function parseSimpleYaml(raw) {
     const key = match[2];
     const rawValue = match[3] || "";
 
+    if (DANGEROUS_YAML_KEYS.has(key)) {
+      throw new Error(`Forbidden YAML key "${key}" in frontmatter.`);
+    }
+
     while (stack.length > 1 && indent <= stack[stack.length - 1].indent) {
       stack.pop();
     }
 
-    if (DANGEROUS_YAML_KEYS.has(key)) {
-      const value = stripYamlSeparationComment(rawValue).trim();
-      if (!value) {
-        stack.push({ indent, value: {} });
-      } else if (isBlockScalarValue(rawValue)) {
-        physicalScalar = { kind: "block", indent };
-      } else {
-        const scalar = stripYamlSeparationComment(rawValue).trimStart();
-        const quote = scalar[0];
-        if ((quote === "'" || quote === '"') && !quotedScalarCloses(scalar, quote, 1)) {
-          physicalScalar = { kind: "quoted", quote };
-        }
-      }
-      continue;
-    }
-
     const parent = stack[stack.length - 1].value;
+    if (hasOwn(parent, key)) {
+      throw new Error(`Duplicate YAML key "${key}" in frontmatter.`);
+    }
     if (!rawValue.trim()) {
-      parent[key] = {};
-      stack.push({ indent, value: parent[key] });
+      const child = Object.create(null);
+      parent[key] = child;
+      stack.push({ indent, value: child });
       continue;
     }
 
@@ -407,20 +403,22 @@ function parseSimpleYaml(raw) {
  */
 function sprintScopeKey(frontmatter) {
   const fm = frontmatter || {};
-  const component = typeof fm.component === "string" ? fm.component.trim() : "";
+  const rawComponent = hasOwn(fm, "component") ? fm.component : undefined;
+  const rawScope = hasOwn(fm, "scope") ? fm.scope : undefined;
+  const component = typeof rawComponent === "string" ? rawComponent.trim() : "";
   // Both axes, or a non-string component, break the one-axis rule: the
   // readable axis still decides overlap, but the track is never provably
   // disjoint (`unknown`).
-  const malformedComponent = fm.component !== undefined && fm.component !== null
-    && typeof fm.component !== "string";
-  const hasScope = Array.isArray(fm.scope) ? fm.scope.length > 0 : fm.scope !== undefined;
+  const malformedComponent = rawComponent !== undefined && rawComponent !== null
+    && typeof rawComponent !== "string";
+  const hasScope = Array.isArray(rawScope) ? rawScope.length > 0 : rawScope !== undefined;
   if (component) {
     return hasScope
       ? { kind: "component", value: component, unknown: true }
       : { kind: "component", value: component };
   }
-  const scope = Array.isArray(fm.scope)
-    ? fm.scope.map((glob) => typeof glob === "string" ? glob.trim() : null)
+  const scope = Array.isArray(rawScope)
+    ? rawScope.map((glob) => typeof glob === "string" ? glob.trim() : null)
     : [];
   if (scope.length) {
     const globs = scope.filter((glob) => normalizeScopePrefix(glob) !== null);

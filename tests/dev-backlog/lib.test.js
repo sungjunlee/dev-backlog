@@ -131,10 +131,35 @@ describe("parsePlanCheckbox", () => {
 
 // --- parseSimpleYaml ---
 
+function plainMaps(value) {
+  if (Array.isArray(value)) return value.map(plainMaps);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value)) out[key] = plainMaps(value[key]);
+    return out;
+  }
+  return value;
+}
+
 describe("parseSimpleYaml", () => {
+  it("uses null-prototype maps for root and nested mappings", () => {
+    const parsed = parseSimpleYaml([
+      "status: active",
+      "nested:",
+      "  child: ok",
+      "",
+    ].join("\n"));
+    assert.equal(Object.getPrototypeOf(parsed), null);
+    assert.equal(Object.getPrototypeOf(parsed.nested), null);
+    assert.deepEqual(plainMaps(parsed), {
+      status: "active",
+      nested: { child: "ok" },
+    });
+  });
+
   it("strips only quote-aware YAML separation comments", () => {
     assert.deepEqual(
-      parseSimpleYaml([
+      plainMaps(parseSimpleYaml([
         "status: active # keep",
         "plain: value#suffix",
         "single: 'it''s # inside' # outside",
@@ -142,7 +167,7 @@ describe("parseSimpleYaml", () => {
         "count: 75 # outside",
         'items: ["one # inside", two] # outside',
         "",
-      ].join("\n")),
+      ].join("\n"))),
       {
         status: "active",
         plain: "value#suffix",
@@ -207,82 +232,99 @@ describe("parseSimpleYaml", () => {
 
   it("strips one leading UTF-8 BOM before parsing", () => {
     assert.deepEqual(
-      parseSimpleYaml("\uFEFFstatus: active\ncomponent: auth\n"),
+      plainMaps(parseSimpleYaml("\uFEFFstatus: active\ncomponent: auth\n")),
       { status: "active", component: "auth" }
     );
   });
 
-  it("ignores prototype-polluting keys at root and nested levels", () => {
-    const parsed = parseSimpleYaml([
-      "safe: kept",
-      "__proto__:",
-      "  polluted: yes",
-      "constructor:",
-      "  prototype:",
-      "    polluted: yes",
-      "prototype:",
-      "  also_polluted: yes",
-      "nested:",
-      "  constructor:",
-      "    polluted: yes",
-      "  child: ok",
-      "",
-    ].join("\n"));
-    assert.equal(Object.prototype.polluted, undefined);
-    assert.equal(Object.prototype.also_polluted, undefined);
-    assert.equal(Object.getPrototypeOf(parsed), Object.prototype);
-    assert.deepEqual(parsed, { safe: "kept", nested: { child: "ok" } });
+  it("rejects forbidden prototype-polluting keys at root and nested levels", () => {
     for (const key of ["__proto__", "constructor", "prototype"]) {
-      assert.equal(Object.hasOwn(parsed, key), false, key);
+      assert.throws(
+        () => parseSimpleYaml(`safe: kept\n${key}: value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        key
+      );
+      assert.throws(
+        () => parseSimpleYaml(`nested:\n  ${key}: value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        `nested.${key}`
+      );
+      assert.throws(
+        () => parseSimpleYaml(`${key}:\n  polluted: yes\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key)
+      );
     }
+    assert.equal(Object.prototype.polluted, undefined);
   });
 
-  it("tracks block and quoted scalar bodies under dangerous keys without leaking them", () => {
+  it("rejects dangerous keys with block scalars, multiline values, or comments without polluting", () => {
+    for (const source of [
+      "constructor: |\n  status: closed\n",
+      "__proto__: >-\n  status: closed\n",
+      "prototype: 'first line\n  status: closed\n  last line'\n",
+      "nested:\n  constructor: \"first line\n    status: closed\n    last line\"\n",
+      "constructor: # ignore nested mapping\n  status: closed\n",
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Forbidden YAML key/.test(error.message),
+        source
+      );
+    }
+    assert.equal(Object.prototype.polluted, undefined);
+  });
+
+  it("does not treat dangerous-looking scalar content as mapping keys", () => {
     const parsed = parseSimpleYaml([
       "status: active",
-      "constructor: |",
-      "  status: closed",
-      "  component: HIDDEN",
-      "__proto__: >-",
-      "  status: closed",
-      "prototype: 'first line",
-      "  status: closed",
+      "literal: |",
+      "  __proto__: not a key",
+      "  constructor: not a key",
+      "quoted: 'first line",
+      "  prototype: not a key",
       "  last line'",
-      "nested:",
-      '  constructor: "first line',
-      "    status: closed",
-      '    last line"',
-      "  child: ok",
       "component: REAL",
       "",
     ].join("\n"));
-    assert.deepEqual(parsed, {
-      status: "active",
-      nested: { child: "ok" },
-      component: "REAL",
-    });
+    assert.equal(parsed.status, "active");
+    assert.equal(parsed.component, "REAL");
     for (const key of ["__proto__", "constructor", "prototype"]) {
       assert.equal(Object.hasOwn(parsed, key), false, key);
     }
   });
 
-  it("treats commented mapping headers under dangerous keys as discarded mappings", () => {
-    const parsed = parseSimpleYaml([
-      "status: active",
-      "constructor: # ignore nested mapping",
-      "  status: closed",
-      "  prototype:",
-      "    polluted: yes",
-      "__proto__: # ignore nested mapping",
-      "  component: HIDDEN",
-      "component: REAL",
-      "",
-    ].join("\n"));
-    assert.equal(Object.prototype.polluted, undefined);
-    assert.deepEqual(parsed, { status: "active", component: "REAL" });
-    for (const key of ["__proto__", "constructor", "prototype"]) {
-      assert.equal(Object.hasOwn(parsed, key), false, key);
-    }
+  it("rejects duplicate keys within the same mapping level", () => {
+    assert.throws(
+      () => parseSimpleYaml("status: active\nstatus: completed\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("status")
+    );
+    assert.throws(
+      () => parseSimpleYaml("nested:\n  child: one\n  other: two\n  child: three\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("child")
+    );
+    assert.throws(
+      () => parseSimpleYaml("nested:\n  child: one\nother:\n  child: two\nnested:\n  child: three\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("nested")
+    );
+    assert.throws(
+      () => parseSimpleYaml("nested: one\nnested: two\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("nested")
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml("first:\n  status: active\nsecond:\n  status: completed\n")),
+      {
+        first: { status: "active" },
+        second: { status: "completed" },
+      }
+    );
+  });
+
+  it("parses quoted commas in inline arrays without splitting elements", () => {
+    const parsed = parseSimpleYaml(
+      'scope: [a, "b,c", \'d, e\']\nempty: []\n'
+    );
+    assert.deepEqual(parsed.scope, ["a", "b,c", "d, e"]);
+    assert.deepEqual(parsed.empty, []);
   });
 
   it("parses quoted commas, escaped quotes, and trailing commas in inline arrays", () => {
@@ -301,8 +343,8 @@ describe("parseSimpleYaml", () => {
   });
 
   it("handles malformed and empty input gracefully", () => {
-    assert.deepEqual(parseSimpleYaml("not valid yaml: [\n"), {});
-    assert.deepEqual(parseSimpleYaml(""), {});
+    assert.deepEqual(plainMaps(parseSimpleYaml("not valid yaml: [\n")), {});
+    assert.deepEqual(plainMaps(parseSimpleYaml("")), {});
   });
 
   it("handles CRLF input, full-line comments, and tab-separated comments", () => {
@@ -314,7 +356,7 @@ describe("parseSimpleYaml", () => {
       "count: 0",
       "",
     ].join("\r\n"));
-    assert.deepEqual(parsed, {
+    assert.deepEqual(plainMaps(parsed), {
       status: "active",
       scope: ["src/auth/**", "src/authz/**"],
       count: 0,
@@ -334,7 +376,7 @@ describe("parseSimpleYaml", () => {
       "component: REAL",
       "",
     ].join("\n"));
-    assert.deepEqual(parsed, {
+    assert.deepEqual(plainMaps(parsed), {
       enabled: true,
       disabled: false,
       count: -3,
@@ -430,5 +472,24 @@ describe("scopesOverlap", () => {
     assert.deepEqual(sprintScopeKey({ component: 42 }), { kind: "unknown" });
     assert.equal(scopesOverlap({ component: " auth " }, { component: "auth" }), true);
     assert.equal(scopesOverlap({ scope: ["src/auth/"] }, { scope: ["src/auth/**"] }), true);
+  });
+
+  it("reads only own frontmatter properties and ignores inherited scope axes", () => {
+    const inherited = Object.create({
+      component: "auth",
+      scope: ["src/auth/**"],
+    });
+    assert.deepEqual(sprintScopeKey(inherited), { kind: "none" });
+    assert.equal(scopesOverlap(inherited, { component: "auth" }), false);
+
+    const own = Object.assign(Object.create(null), {
+      component: "auth",
+      scope: ["src/auth/**"],
+    });
+    assert.deepEqual(sprintScopeKey(own), {
+      kind: "component",
+      value: "auth",
+      unknown: true,
+    });
   });
 });
