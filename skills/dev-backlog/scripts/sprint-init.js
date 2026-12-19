@@ -14,7 +14,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { slugify, sprintScopeKey, scopesOverlap, normalizeScopePrefix } = require("./lib");
+const { withFileLock, slugify, sprintScopeKey, scopesOverlap, normalizeScopePrefix } = require("./lib");
 const { defaultSprintsDir } = require("./execution-root.js");
 const { parseFrontmatter, findActiveSprintFiles } = require("./sprint-state.js");
 
@@ -230,30 +230,35 @@ function createSprintFile({
   const { started, datePrefix } = deriveSprintDates(today);
   const topicSlug = slugify(topic) || "sprint";
   const sprintFile = path.join(sprintsDir, `${datePrefix}-${topicSlug}.md`);
-  const linkStat = lstatIfPresent(sprintFile);
-  if (linkStat && linkStat.isSymbolicLink()) {
-    throw new Error(`Refusing unsafe sprint file path: ${sprintFile} must not be a symbolic link.`);
-  }
-  if (fileExists(sprintFile)) {
-    throw new Error(`Sprint file already exists: ${sprintFile}`);
-  }
-
-  const warnings = checkTrackDisjointness({
-    sprintsDir, component, scope, newTrackFile: path.basename(sprintFile),
-  });
-
   // `due:` is human-owned (#445): sprint-init never reads GitHub.
   const due = "TBD";
   const content = buildSprintContent({ milestone, started, due, topic, component, scope });
   mkdir(sprintsDir);
-  try {
-    writeFile(sprintFile, content, { flag: "wx" });
-  } catch (error) {
-    if (error && error.code === "EEXIST") {
+  validateSprintDestination(sprintsDir);
+  const warnings = withFileLock(path.join(sprintsDir, ".sprint-init.lock"), () => {
+    validateSprintDestination(sprintsDir);
+    const linkStat = lstatIfPresent(sprintFile);
+    if (linkStat && linkStat.isSymbolicLink()) {
+      throw new Error(`Refusing unsafe sprint file path: ${sprintFile} must not be a symbolic link.`);
+    }
+    if (fileExists(sprintFile)) {
       throw new Error(`Sprint file already exists: ${sprintFile}`);
     }
-    throw error;
-  }
+
+    const warnings = checkTrackDisjointness({
+      sprintsDir, component, scope, newTrackFile: path.basename(sprintFile),
+    });
+
+    try {
+      writeFile(sprintFile, content, { flag: "wx" });
+    } catch (error) {
+      if (error && error.code === "EEXIST") {
+        throw new Error(`Sprint file already exists: ${sprintFile}`);
+      }
+      throw error;
+    }
+    return warnings;
+  });
 
   return {
     action: "sprint-init",
