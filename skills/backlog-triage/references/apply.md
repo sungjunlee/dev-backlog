@@ -119,8 +119,10 @@ The apply step in #65 is responsible for:
 - Logging and skipping unknown verbs
 - Avoiding duplicate mutations when re-run
 
-CLI surface: `triage-apply.js <report.md> [--apply] [--yes] [--json]`. Dry-run is
-the default; `--apply` requires `--yes` for non-interactive confirmation.
+CLI surface: `triage-apply.js <report.md> [--apply] [--yes] [--json] [--log-date YYYY-MM-DD]`.
+Dry-run is the default; `--apply` requires `--yes` for non-interactive confirmation.
+The apply-log date comes from `--log-date`, then the report frontmatter `generated`
+(or `date`) date, and only falls back to the host clock when neither is present.
 `--json` emits one JSON object on success only (`report`, `parsed`, `deduped`,
 `actions` with `gh_argv`/`result`, `skipped` as an array of skipped-item
 objects `{verb, issueNumber, reason, result}`, `apply_mode`) instead of the
@@ -136,6 +138,6 @@ The action key remains `(verb, issueNumber, normalizedArgs)`, where normalized a
 
 ## Apply log and recovery
 
-Apply validates the whole accepted set and GitHub authority before creating an empty ledger, then opens the actual append path before any provider call. A known unwritable sink therefore stops with no GitHub effect. Successful commands are logged one at a time; after an ordinary later provider failure, re-running logs completed commands as `already-applied` and executes only the remaining accepted work.
+Apply validates the whole accepted set and GitHub authority before creating an empty ledger, then opens the actual append path before any provider call. A known unwritable sink therefore stops with no GitHub effect. Successful commands are logged one at a time; after an ordinary later provider failure, re-running logs completed commands as `already-applied` and executes only the remaining accepted work. Re-running the same report does not append duplicate `already-applied`, `skipped-pending`, or `skipped-unknown-verb` entries for an action/outcome already present in that apply log.
 
 If a provider reports success and the following append fails, Apply stops before the next command, identifies the attempted command, and says the effect may have completed. Verify remote state before manual recovery. Apply does not retry within that invocation, and without a durable uncertainty record a separate blind invocation cannot be made safe automatically; there is no intent journal, lock, or exactly-once guarantee.

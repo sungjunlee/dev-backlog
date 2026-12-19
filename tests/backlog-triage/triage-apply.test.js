@@ -91,6 +91,14 @@ describe("parseArgs", () => {
     assert.match(parseArgs(["report.md", "--bogus"]).error, /Unknown argument: --bogus/);
     assert.match(parseArgs(["one.md", "two.md"]).error, /Expected exactly one report path/);
   });
+
+  it("accepts --log-date as a space or equals value and validates it", () => {
+    assert.equal(parseArgs(["report.md", "--log-date", "2026-04-18"]).logDate, "2026-04-18");
+    assert.equal(parseArgs(["report.md", "--log-date=2026-04-18"]).logDate, "2026-04-18");
+    assert.match(parseArgs(["report.md", "--log-date"]).error, /Missing value for --log-date/);
+    assert.match(parseArgs(["report.md", "--log-date", "not-a-date"]).error, /Invalid --log-date/);
+    assert.match(parseArgs(["report.md", "--log-date", "2026-02-30"]).error, /Invalid --log-date/);
+  });
 });
 
 describe("parseReport", () => {
@@ -447,6 +455,14 @@ describe("triage-apply helpers", () => {
       resolveReportDate({ generated: " 2026-04-18T01:30:00Z\n" }, "2026-12-31T23:59:59.000Z"),
       "2026-04-18"
     );
+    assert.equal(
+      resolveReportDate({ generated: "2026-04-18" }, "2026-12-31T23:59:59.000Z", "2026-05-01"),
+      "2026-05-01"
+    );
+    assert.equal(
+      resolveReportDate({}, "2026-04-18T23:30:00.000Z"),
+      "2026-04-18"
+    );
   });
 });
 
@@ -581,6 +597,87 @@ describe("execute", () => {
     assert.equal(fs.existsSync(expectedLog), true);
     assert.equal(fs.existsSync(resolveLogPath("2026-12-31", repoRoot)), false);
     assert.match(fs.readFileSync(expectedLog, "utf-8"), /"result":"applied"/);
+  });
+
+  it("uses --log-date over the report date and keeps the apply log path stable across midnight", () => {
+    fs.writeFileSync(reportPath, acceptedReport(
+      '<!-- triage:revisit #104 reason="needs owner" -->'
+    ));
+    const runGh = () => ({ status: 0, stdout: "", stderr: "" });
+    const first = execute([reportPath, "--apply", "--yes", "--log-date", "2026-05-01"], {
+      cwd: repoRoot,
+      now: () => "2026-04-18T23:59:59.000Z",
+      runGh,
+    });
+    const second = execute([reportPath, "--apply", "--yes", "--log-date", "2026-05-01"], {
+      cwd: repoRoot,
+      now: () => "2026-04-19T00:00:01.000Z",
+      runGh,
+    });
+
+    assert.equal(first.exitCode, 0);
+    assert.equal(second.exitCode, 0);
+    const expectedLog = resolveLogPath("2026-05-01", repoRoot);
+    assert.equal(fs.existsSync(expectedLog), true);
+    assert.equal(fs.existsSync(resolveLogPath("2026-04-18", repoRoot)), false);
+    assert.equal(fs.existsSync(resolveLogPath("2026-04-19", repoRoot)), false);
+    assert.match(fs.readFileSync(expectedLog, "utf-8"), /"result":"applied"/);
+  });
+
+  it("does not append duplicate skipped or already-applied outcomes on reruns", () => {
+    fs.writeFileSync(reportPath, [
+      "---", "generated: 2026-04-18", "---",
+      "## Apply Checklist",
+      '<!-- triage:revisit #104 reason="needs owner" -->', "- [x] Accept", "",
+      '<!-- triage:set-priority #105 value=high -->', "- [ ] Leave pending", "",
+      '<!-- triage:future-action #106 -->', "- [x] Accept unknown", "",
+    ].join("\n"));
+    const logPath = resolveLogPath("2026-04-18", repoRoot);
+    let tick = 0;
+    const now = () => `2026-04-18T08:00:${String(tick++).padStart(2, "0")}.000Z`;
+    const runGh = () => ({ status: 0, stdout: "", stderr: "" });
+    const readEntries = () => fs.readFileSync(logPath, "utf-8")
+      .trim()
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line));
+
+    const first = execute([reportPath, "--apply", "--yes"], { cwd: repoRoot, now, runGh });
+    assert.equal(first.exitCode, 0);
+    const second = execute([reportPath, "--apply", "--yes"], { cwd: repoRoot, now, runGh });
+    assert.equal(second.exitCode, first.exitCode);
+
+    const entries = readEntries();
+    const outcomes = entries.map((entry) => `${entry.verb}|${entry.issue}|${entry.result}`);
+    assert.equal(outcomes.filter((key) => key.endsWith("|skipped-pending")).length, 1);
+    assert.equal(outcomes.filter((key) => key.endsWith("|skipped-unknown-verb")).length, 1);
+    assert.equal(outcomes.filter((key) => key.endsWith("|already-applied")).length, 1);
+
+    const beforeThird = fs.readFileSync(logPath, "utf-8");
+    const third = execute([reportPath, "--apply", "--yes"], { cwd: repoRoot, now, runGh });
+    assert.equal(third.exitCode, 0);
+    assert.equal(fs.readFileSync(logPath, "utf-8"), beforeThird);
+  });
+
+  it("appends zero duplicate lines when applying an all-skipped report twice", () => {
+    fs.writeFileSync(reportPath, [
+      "---", "generated: 2026-04-18", "---",
+      "## Apply Checklist",
+      '<!-- triage:set-priority #105 value=high -->', "- [ ] Leave pending", "",
+      '<!-- triage:future-action #106 -->', "- [x] Accept unknown", "",
+    ].join("\n"));
+    const logPath = resolveLogPath("2026-04-18", repoRoot);
+    let tick = 0;
+    const now = () => `2026-04-18T09:00:${String(tick++).padStart(2, "0")}.000Z`;
+    const runGh = () => assert.fail("gh invoked");
+    const first = execute([reportPath, "--apply", "--yes"], { cwd: repoRoot, now, runGh });
+    const afterFirst = fs.readFileSync(logPath, "utf-8");
+    const second = execute([reportPath, "--apply", "--yes"], { cwd: repoRoot, now, runGh });
+
+    assert.equal(first.exitCode, 0);
+    assert.equal(second.exitCode, first.exitCode);
+    assert.equal(fs.readFileSync(logPath, "utf-8"), afterFirst);
+    assert.equal(afterFirst.trim().split("\n").length, 2);
   });
 
   it("runs dry-run without invoking gh and emits pseudo commands", () => {
