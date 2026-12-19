@@ -803,6 +803,64 @@ describe("createSprintFile", () => {
     assert.equal(fs.readFileSync(path.join(tmpDir, "2026-04-auth-system.md"), "utf-8"), "existing content");
   });
 
+  it("removes the temp file and leaves no sprint file when writing fails midway", () => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    const target = path.join(sprintsDir, "2026-04-truncated.md");
+    let tempPath;
+
+    assert.throws(() => {
+      createSprintFile({
+        topic: "truncated",
+        milestone: "M",
+        sprintsDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+        writeFile: (file, content, options) => {
+          tempPath = file;
+          assert.equal(options.flag, "wx");
+          assert.equal(path.dirname(file), sprintsDir);
+          assert.notEqual(file, target);
+          fs.writeFileSync(file, content.slice(0, 12), { flag: "wx" });
+          throw Object.assign(new Error("ENOSPC: no space left on device"), { code: "ENOSPC" });
+        },
+      });
+    }, /ENOSPC/);
+
+    assert.ok(tempPath);
+    assert.notEqual(tempPath, target);
+    assert.equal(fs.existsSync(target), false);
+    assert.deepEqual(fs.readdirSync(sprintsDir), []);
+  });
+
+  it("cleans up the temp file on an EEXIST publish collision without overwriting", () => {
+    const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
+    fs.mkdirSync(sprintsDir, { recursive: true });
+    const target = path.join(sprintsDir, "2026-04-race.md");
+    fs.writeFileSync(target, "existing content");
+    let tempPath;
+
+    assert.throws(() => {
+      createSprintFile({
+        topic: "race",
+        milestone: "M",
+        sprintsDir,
+        today: new Date("2026-04-05T09:00:00Z"),
+        fileExists: () => false,
+        writeFile: (file, content, options) => {
+          tempPath = file;
+          fs.writeFileSync(file, content, options);
+        },
+      });
+    }, (error) => {
+      assert.equal(error.message, `Sprint file already exists: ${target}`);
+      return true;
+    });
+
+    assert.ok(tempPath);
+    assert.notEqual(tempPath, target);
+    assert.equal(fs.readFileSync(target, "utf-8"), "existing content");
+    assert.deepEqual(fs.readdirSync(sprintsDir), [path.basename(target)]);
+  });
+
   it("refuses a dangling symlink sprint path without following it", (t) => {
     const sprintsDir = path.join(tmpDir, ".dev-backlog", "sprints");
     fs.mkdirSync(sprintsDir, { recursive: true });

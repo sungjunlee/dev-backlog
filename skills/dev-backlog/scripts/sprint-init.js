@@ -12,6 +12,7 @@
  * (#426); `objectives:` is never emitted.
  */
 
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const { withFileLock, slugify, sprintScopeKey, scopesOverlap, normalizeScopePrefix } = require("./lib");
@@ -218,6 +219,8 @@ function createSprintFile({
   fileExists = fs.existsSync,
   mkdir = (dir) => fs.mkdirSync(dir, { recursive: true }),
   writeFile = fs.writeFileSync,
+  linkFile = fs.linkSync,
+  unlinkFile = fs.unlinkSync,
 }) {
   if (component && Array.isArray(scope) && scope.length) {
     throw new Error("--component and --scope cannot be used together; declare one track axis.");
@@ -249,13 +252,28 @@ function createSprintFile({
       sprintsDir, component, scope, newTrackFile: path.basename(sprintFile),
     });
 
+    // Write the full content to a unique sibling temp file first, then
+    // publish it exclusively with a hard link. linkSync is atomic, fails with
+    // EEXIST instead of overwriting, and works on Linux and Windows (NTFS)
+    // when source and destination share a filesystem (same directory here).
+    const tempFile = path.join(
+      sprintsDir,
+      `.${path.basename(sprintFile)}.${process.pid}.${crypto.randomBytes(8).toString("hex")}.tmp`,
+    );
     try {
-      writeFile(sprintFile, content, { flag: "wx" });
+      writeFile(tempFile, content, { flag: "wx" });
+      linkFile(tempFile, sprintFile);
     } catch (error) {
       if (error && error.code === "EEXIST") {
         throw new Error(`Sprint file already exists: ${sprintFile}`);
       }
       throw error;
+    } finally {
+      try {
+        unlinkFile(tempFile);
+      } catch (error) {
+        if (!error || error.code !== "ENOENT") throw error;
+      }
     }
     return warnings;
   });
