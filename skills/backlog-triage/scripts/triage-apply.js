@@ -1235,7 +1235,11 @@ function appendDurably(logPath, line) {
   const fd = fs.openSync(logPath, "a"); // O_CREAT | O_APPEND | O_WRONLY
   try {
     fs.writeFileSync(fd, line);
-    fs.fsyncSync(fd);
+    try {
+      fs.fsyncSync(fd);
+    } catch (error) {
+      if (error.code !== "EINVAL" && error.code !== "ENOTSUP") throw error;
+    }
   } finally {
     fs.closeSync(fd);
   }

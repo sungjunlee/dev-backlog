@@ -2,18 +2,21 @@
 
 const crypto = require("crypto");
 const fs = require("node:fs");
+const os = require("node:os");
 const { performance } = require("node:perf_hooks");
 const { DEFAULT_BACKLOG_DIR } = require("./execution-root.js");
 
-function ownerIsDead(pid) {
-  if (!Number.isInteger(pid) || pid <= 0 || pid > 0x7fffffff) return false;
-  try {
-    process.kill(pid, 0);
-    return false;
-  } catch (error) {
-    // EPERM (including inaccessible Windows processes) is not proof of death.
-    return error.code === "ESRCH";
-  }
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+
+function isWindowsContention(error) {
+  return process.platform === "win32" && ["EPERM", "EACCES", "EBUSY"].includes(error.code);
+}
+
+function pauseUntil(deadline) {
+  const remaining = deadline - performance.now();
+  if (remaining <= 0) return false;
+  Atomics.wait(sleeper, 0, 0, Math.min(25, remaining));
+  return true;
 }
 
 function readLock(file) {
@@ -35,59 +38,109 @@ function readLock(file) {
   }
 }
 
-function isStaleLock(lock, staleMs) {
+function lockAge(lock) {
   const createdAt = lock.owner?.createdAt;
   const since = typeof createdAt === "number" ? createdAt : Date.parse(createdAt);
-  const age = Date.now() - (Number.isFinite(since) ? since : lock.mtime);
-  return age > staleMs || ownerIsDead(lock.owner?.pid);
+  return Date.now() - (Number.isFinite(since) ? since : lock.mtime);
 }
 
-function unlinkMatchingLock(file, raw) {
-  // Compare the entire payload, including the unique token, on release and recovery.
-  if (readLock(file)?.raw !== raw) return;
-  try {
-    fs.unlinkSync(file);
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
+function isStaleLock(lock, staleMs) {
+  const { pid, host } = lock.owner || {};
+  if (host === os.hostname() && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff) {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (error) {
+      if (error.code === "ESRCH") return true;
+      // A local process we lack permission to signal still exists.
+      if (error.code === "EPERM") return false;
+    }
+  }
+  return lockAge(lock) > staleMs;
+}
+
+function removeLock(file, raw, deadline) {
+  for (;;) {
+    try {
+      // Recheck on each retry. A failed initial write has no complete token.
+      if (raw !== undefined && readLock(file)?.raw !== raw) return;
+      fs.unlinkSync(file);
+      return;
+    } catch (error) {
+      if (error.code === "ENOENT") return;
+      if (!isWindowsContention(error)) throw error;
+      if (!pauseUntil(deadline)) return;
+    }
   }
 }
 
-// Synchronous CLI critical sections only. The parent directory must already exist.
-function withFileLock(file, run, { timeoutMs = 30000, staleMs = 3600000 } = {}) {
-  const deadline = performance.now() + timeoutMs;
-  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+// Serialize release and recovery across the token check and unlink. The
+// short-lived guard itself releases directly to avoid infinite recursion.
+function removeUnderGuard(file, raw, deadline, staleMs) {
+  const guard = file + ".reap";
+  const guardRaw = acquireLock(guard, deadline, staleMs);
+  try {
+    removeLock(file, raw, deadline);
+  } finally {
+    removeLock(guard, guardRaw, deadline);
+  }
+}
+
+function acquireLock(file, deadline, staleMs) {
+  const host = os.hostname();
   const token = crypto.randomUUID();
   for (;;) {
     let fd;
     try {
       fd = fs.openSync(file, "wx", 0o600);
     } catch (error) {
-      if (error.code !== "EEXIST") throw error;
-      const lock = readLock(file);
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) throw new Error(`Timed out waiting for lock: ${file}`);
+      if (error.code !== "EEXIST" && !isWindowsContention(error)) throw error;
+      let lock;
+      try {
+        lock = readLock(file);
+      } catch (readError) {
+        if (!isWindowsContention(readError)) throw readError;
+        error = readError;
+      }
+      if (performance.now() >= deadline) {
+        const age = lock ? Math.round(lockAge(lock)) + "ms" : "unknown";
+        const pid = lock?.owner?.pid ?? "unknown";
+        throw new Error(`Timed out waiting for lock: ${file} (pid=${pid}, age=${age})`, { cause: error });
+      }
       if (lock && isStaleLock(lock, staleMs)) {
-        // Serialize stale contenders so two readers cannot both verify the old
-        // token and then unlink different generations of the lock.
-        withFileLock(`${file}.reap`, () => unlinkMatchingLock(file, lock.raw), {
-          timeoutMs: remaining,
-        });
-      } else if (lock) {
-        Atomics.wait(sleeper, 0, 0, Math.min(25, remaining));
+        removeUnderGuard(file, lock.raw, deadline, staleMs);
+      } else {
+        pauseUntil(deadline);
       }
       continue;
     }
 
-    const raw = JSON.stringify({ pid: process.pid, token, createdAt: Date.now() });
+    const raw = JSON.stringify({ pid: process.pid, host, token, createdAt: Date.now() });
     try {
       try {
         fs.writeFileSync(fd, raw);
       } finally {
         fs.closeSync(fd);
       }
-      return run();
-    } finally {
-      unlinkMatchingLock(file, raw);
+    } catch (error) {
+      removeLock(file, undefined, deadline);
+      throw error;
+    }
+    return raw;
+  }
+}
+
+// Synchronous CLI critical sections only. The parent directory must already exist.
+function withFileLock(file, run, { timeoutMs = 30000, staleMs = 3600000 } = {}) {
+  const raw = acquireLock(file, performance.now() + timeoutMs, staleMs);
+  try {
+    return run();
+  } finally {
+    try {
+      removeUnderGuard(file, raw, performance.now() + timeoutMs, staleMs);
+    } catch (error) {
+      // Contention on the guard itself must not mask the action's result.
+      if (!isWindowsContention(error.cause ?? error)) throw error;
     }
   }
 }
