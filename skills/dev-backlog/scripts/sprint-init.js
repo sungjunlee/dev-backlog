@@ -82,6 +82,9 @@ function buildComponentFrontmatterLine(component) {
   if (!COMPONENT_RE.test(component)) {
     throw new Error(`--component must be a single token without whitespace or quotes; got ${JSON.stringify(component)}`);
   }
+  // A backslash would escape the closing double quote, so such a value is
+  // single-quoted instead (no escapes there; a literal ' is doubled).
+  if (component.includes("\\")) return `component: '${component.replace(/'/g, "''")}'\n`;
   return `component: "${component}"\n`;
 }
 

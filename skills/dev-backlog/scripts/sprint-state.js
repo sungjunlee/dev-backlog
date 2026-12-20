@@ -148,14 +148,19 @@ function findActiveSprintFiles(sprintsDir, {
     .sort();
 }
 
+function hasOwn(object, key) {
+  return object != null && Object.prototype.hasOwnProperty.call(object, key);
+}
+
 function parseFrontmatter(content) {
   const match = stripBom(content).match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!match) return {};
+  if (!match) return Object.create(null);
   return parseSimpleYaml(match[1]);
 }
 
 function isActiveSprint(content) {
-  const status = parseFrontmatter(content).status;
+  const frontmatter = parseFrontmatter(content);
+  const status = hasOwn(frontmatter, "status") ? frontmatter.status : undefined;
   return typeof status === "string" && status.trim() === "active";
 }
 
@@ -353,17 +358,23 @@ function sprintSlug(sprintPath) {
   return path.basename(sprintPath, ".md");
 }
 
+function startedValue(frontmatter) {
+  if (!hasOwn(frontmatter, "started")) return "";
+  return typeof frontmatter.started === "string" ? frontmatter.started : "";
+}
+
 // Ascending by frontmatter `started:` (D4), filename as a stable tiebreaker.
 function compareTrackRecords(a, b) {
-  const sa = a.frontmatter.started || "";
-  const sb = b.frontmatter.started || "";
+  const sa = startedValue(a.frontmatter);
+  const sb = startedValue(b.frontmatter);
   if (sa !== sb) return sa < sb ? -1 : 1;
   return a.path < b.path ? -1 : 1;
 }
 
 function matchesSelector(trackRecord, track) {
   const fm = trackRecord.frontmatter || {};
-  const fmComponent = typeof fm.component === "string" ? fm.component.trim() : "";
+  const component = hasOwn(fm, "component") ? fm.component : undefined;
+  const fmComponent = typeof component === "string" ? component.trim() : "";
   // --track matches the sprint slug or its component handle.
   return sprintSlug(trackRecord.path) === track || fmComponent === track;
 }

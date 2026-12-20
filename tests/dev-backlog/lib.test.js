@@ -131,10 +131,35 @@ describe("parsePlanCheckbox", () => {
 
 // --- parseSimpleYaml ---
 
+function plainMaps(value) {
+  if (Array.isArray(value)) return value.map(plainMaps);
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const key of Object.keys(value)) out[key] = plainMaps(value[key]);
+    return out;
+  }
+  return value;
+}
+
 describe("parseSimpleYaml", () => {
+  it("uses null-prototype maps for root and nested mappings", () => {
+    const parsed = parseSimpleYaml([
+      "status: active",
+      "nested:",
+      "  child: ok",
+      "",
+    ].join("\n"));
+    assert.equal(Object.getPrototypeOf(parsed), null);
+    assert.equal(Object.getPrototypeOf(parsed.nested), null);
+    assert.deepEqual(plainMaps(parsed), {
+      status: "active",
+      nested: { child: "ok" },
+    });
+  });
+
   it("strips only quote-aware YAML separation comments", () => {
     assert.deepEqual(
-      parseSimpleYaml([
+      plainMaps(parseSimpleYaml([
         "status: active # keep",
         "plain: value#suffix",
         "single: 'it''s # inside' # outside",
@@ -142,7 +167,7 @@ describe("parseSimpleYaml", () => {
         "count: 75 # outside",
         'items: ["one # inside", two] # outside',
         "",
-      ].join("\n")),
+      ].join("\n"))),
       {
         status: "active",
         plain: "value#suffix",
@@ -187,6 +212,63 @@ describe("parseSimpleYaml", () => {
     assert.equal(parsed.component, "REAL");
   });
 
+  it("rejects a quoted scalar left open until the end of the frontmatter", () => {
+    for (const [source, key] of [
+      ['note:"unfinished: text\ngenerated: 2026-01-01\n', "note"],
+      ["note: 'unfinished: text\ngenerated: bad\n", "note"],
+      ['status: active\nnested:\n  title: "open\n  status: hidden\n', "title"],
+      ['note: "dangling', "note"],
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Unterminated quoted YAML value/.test(error.message) && error.message.includes(`"${key}"`),
+        source
+      );
+    }
+    // Closed multi-line quotes, quoted colons, compact and spaced keys, and block
+    // scalars still parse.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        'note:"closed: text"',
+        "generated :2026-01-01",
+        "multi: 'first",
+        "  last'",
+        "body: |",
+        '  "not a quote opener',
+        "",
+      ].join("\n"))),
+      // Multi-line bodies keep only their first physical line (existing behavior).
+      { note: "closed: text", generated: "2026-01-01", multi: "'first", body: "|" }
+    );
+  });
+
+  it("rejects text after the closing quote of a multi-line quoted scalar", () => {
+    for (const source of [
+      'note: "unfinished: text\n  scope: "open"\n',
+      "note: 'unfinished: text\n  scope: 'open'\n",
+      'note: "first\n  last" trailing\n',
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Unexpected text after the closing quote/.test(error.message) && error.message.includes('"note"'),
+        source
+      );
+    }
+    // Whitespace or a comment after the closing quote is still fine.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('note: "first\n  last"  # done\nstatus: active\n')),
+      { note: '"first', status: "active" }
+    );
+  });
+
+  it("reads a one-line quoted value ending in a backslash as a whole value", () => {
+    // Older sprint-init wrote `--component 'foo\\'` verbatim inside double quotes.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('status: active\ncomponent: "foo\\"\nnext: kept\n')),
+      { status: "active", component: "foo\\", next: "kept" }
+    );
+  });
+
   it("parses inline arrays and strips surrounding quotes", () => {
     const parsed = parseSimpleYaml(
       'scope: ["src/auth/**", "src/authz/**"]\ncomponent: \'MY-COMPONENT\'\n'
@@ -207,82 +289,359 @@ describe("parseSimpleYaml", () => {
 
   it("strips one leading UTF-8 BOM before parsing", () => {
     assert.deepEqual(
-      parseSimpleYaml("\uFEFFstatus: active\ncomponent: auth\n"),
+      plainMaps(parseSimpleYaml("\uFEFFstatus: active\ncomponent: auth\n")),
       { status: "active", component: "auth" }
     );
   });
 
-  it("ignores prototype-polluting keys at root and nested levels", () => {
-    const parsed = parseSimpleYaml([
-      "safe: kept",
-      "__proto__:",
-      "  polluted: yes",
-      "constructor:",
-      "  prototype:",
-      "    polluted: yes",
-      "prototype:",
-      "  also_polluted: yes",
-      "nested:",
-      "  constructor:",
-      "    polluted: yes",
-      "  child: ok",
-      "",
-    ].join("\n"));
-    assert.equal(Object.prototype.polluted, undefined);
-    assert.equal(Object.prototype.also_polluted, undefined);
-    assert.equal(Object.getPrototypeOf(parsed), Object.prototype);
-    assert.deepEqual(parsed, { safe: "kept", nested: { child: "ok" } });
+  it("rejects forbidden prototype-polluting keys at root and nested levels", () => {
     for (const key of ["__proto__", "constructor", "prototype"]) {
-      assert.equal(Object.hasOwn(parsed, key), false, key);
+      assert.throws(
+        () => parseSimpleYaml(`safe: kept\n${key}: value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        key
+      );
+      assert.throws(
+        () => parseSimpleYaml(`nested:\n  ${key}: value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        `nested.${key}`
+      );
+      assert.throws(
+        () => parseSimpleYaml(`${key}:\n  polluted: yes\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key)
+      );
     }
+    assert.equal(Object.prototype.polluted, undefined);
   });
 
-  it("tracks block and quoted scalar bodies under dangerous keys without leaking them", () => {
+  it("rejects dangerous keys with block scalars, multiline values, or comments without polluting", () => {
+    for (const source of [
+      "constructor: |\n  status: closed\n",
+      "__proto__: >-\n  status: closed\n",
+      "prototype: 'first line\n  status: closed\n  last line'\n",
+      "nested:\n  constructor: \"first line\n    status: closed\n    last line\"\n",
+      "constructor: # ignore nested mapping\n  status: closed\n",
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Forbidden YAML key/.test(error.message),
+        source
+      );
+    }
+    assert.equal(Object.prototype.polluted, undefined);
+  });
+
+  it("does not treat dangerous-looking scalar content as mapping keys", () => {
     const parsed = parseSimpleYaml([
       "status: active",
-      "constructor: |",
-      "  status: closed",
-      "  component: HIDDEN",
-      "__proto__: >-",
-      "  status: closed",
-      "prototype: 'first line",
-      "  status: closed",
+      "literal: |",
+      "  __proto__: not a key",
+      "  constructor: not a key",
+      "quoted: 'first line",
+      "  prototype: not a key",
       "  last line'",
-      "nested:",
-      '  constructor: "first line',
-      "    status: closed",
-      '    last line"',
-      "  child: ok",
       "component: REAL",
       "",
     ].join("\n"));
-    assert.deepEqual(parsed, {
-      status: "active",
-      nested: { child: "ok" },
-      component: "REAL",
-    });
+    assert.equal(parsed.status, "active");
+    assert.equal(parsed.component, "REAL");
     for (const key of ["__proto__", "constructor", "prototype"]) {
       assert.equal(Object.hasOwn(parsed, key), false, key);
     }
   });
 
-  it("treats commented mapping headers under dangerous keys as discarded mappings", () => {
+  it("treats commented mapping headers as nested mappings", () => {
     const parsed = parseSimpleYaml([
       "status: active",
-      "constructor: # ignore nested mapping",
-      "  status: closed",
-      "  prototype:",
-      "    polluted: yes",
-      "__proto__: # ignore nested mapping",
-      "  component: HIDDEN",
-      "component: REAL",
+      "metadata: # historical information",
+      "  status: completed",
       "",
     ].join("\n"));
-    assert.equal(Object.prototype.polluted, undefined);
-    assert.deepEqual(parsed, { status: "active", component: "REAL" });
+    assert.deepEqual(plainMaps(parsed), {
+      status: "active",
+      metadata: { status: "completed" },
+    });
+  });
+
+  it("keeps reading compact key:value fields that the pre-strict parser accepted", () => {
+    const parsed = parseSimpleYaml([
+      "generated:2026-01-01",
+      "status:active # note",
+      "started:2026-01-01T10:00:00Z",
+      "url:http://example.com:8080/x",
+      "parent:",
+      "  child:value",
+      "sibling: spaced",
+      "",
+    ].join("\n"));
+    assert.deepEqual(plainMaps(parsed), {
+      generated: "2026-01-01",
+      status: "active",
+      started: "2026-01-01T10:00:00Z",
+      url: "http://example.com:8080/x",
+      parent: { child: "value" },
+      sibling: "spaced",
+    });
+    // A YAML `: ` separator later on the line still decides the key, as in YAML.
+    assert.deepEqual(plainMaps(parseSimpleYaml("a:b: c\n")), { "a:b": "c" });
+    // A colon inside a quoted compact value is not a separator.
+    assert.deepEqual(plainMaps(parseSimpleYaml("generated :2026-01-01\n")), {
+      generated: "2026-01-01",
+    });
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('component:"api: v2"\nscope:["src: auth/**", lib/**]\n')),
+      { component: "api: v2", scope: ["src: auth/**", "lib/**"] }
+    );
+    // Keys outside the simple charset keep YAML's colon-plus-whitespace rule.
+    assert.deepEqual(plainMaps(parseSimpleYaml("a.b:c: d\n")), { "a.b:c": "d" });
+    // Compact keys go through the same forbidden and duplicate checks.
+    assert.throws(() => parseSimpleYaml("__proto__:x\n"), /Forbidden YAML key "__proto__"/);
+    assert.throws(
+      () => parseSimpleYaml("status:active\nstatus: completed\n"),
+      /Duplicate YAML key "status"/
+    );
+  });
+
+  it("normalizes quoted keys and whitespace before colons for strict checks", () => {
     for (const key of ["__proto__", "constructor", "prototype"]) {
-      assert.equal(Object.hasOwn(parsed, key), false, key);
+      assert.throws(
+        () => parseSimpleYaml(`"${key}": value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        key
+      );
+      assert.throws(
+        () => parseSimpleYaml(`nested:\n  '${key}' : value\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        `nested.${key}`
+      );
+      assert.throws(
+        () => parseSimpleYaml(`"${key}":\n  polluted: yes\n`),
+        (error) => /Forbidden YAML key/.test(error.message) && error.message.includes(key),
+        `"${key}" mapping`
+      );
     }
+    assert.throws(
+      () => parseSimpleYaml('status: active\n"status": completed\n'),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("status")
+    );
+    assert.throws(
+      () => parseSimpleYaml("status: active\nstatus : completed\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("status")
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        '"status": active',
+        "'component' : auth",
+        '"metadata": # comment',
+        '  "status": completed',
+        "",
+      ].join("\n"))),
+      {
+        status: "active",
+        component: "auth",
+        metadata: { status: "completed" },
+      }
+    );
+  });
+
+  it("decodes escapes in quoted keys before forbidden and duplicate checks", () => {
+    assert.throws(
+      () => parseSimpleYaml('status: active\n"st\\u0061tus": completed\n'),
+      (error) => /Duplicate YAML key "status"/.test(error.message)
+    );
+    assert.throws(
+      () => parseSimpleYaml('"st\\x61tus": completed\nstatus: active\n'),
+      (error) => /Duplicate YAML key "status"/.test(error.message)
+    );
+    assert.throws(
+      () => parseSimpleYaml('nested:\n  "ch\\U00000069ld": one\n  child: two\n'),
+      (error) => /Duplicate YAML key "child"/.test(error.message)
+    );
+    for (const source of [
+      '"\\u005f_proto__": x\n',
+      '"\\x5f\\x5fproto__": x\n',
+      '"__proto\\u005F\\U0000005f":\n  polluted: yes\n',
+      'nested:\n  "c\\u006fnstructor" : x\n',
+      '"prot\\x6ftype": |\n  status: closed\n',
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Forbidden YAML key/.test(error.message),
+        source
+      );
+    }
+    assert.equal(Object.prototype.polluted, undefined);
+
+    // Single-quoted keys: '' is the only escape, backslashes are literal.
+    assert.throws(
+      () => parseSimpleYaml("\"it's\": a\n'it''s': b\n"),
+      (error) => /Duplicate YAML key "it's"/.test(error.message)
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        "status: active",
+        "'st\\u0061tus': literal backslash key",
+        '"tab\\tkey": 1',
+        '"quote\\"key": 2',
+        '"smile\\ud83d\\ude00": 3',
+        '"": empty',
+        "",
+      ].join("\n"))),
+      {
+        status: "active",
+        "st\\u0061tus": "literal backslash key",
+        "tab\tkey": 1,
+        'quote"key': 2,
+        "smile\u{1F600}": 3,
+        "": "empty",
+      }
+    );
+  });
+
+  it("rejects invalid escape sequences in double-quoted keys", () => {
+    for (const [source, escape] of [
+      ['"st\\qtus": x\n', "\\q"],
+      ['"bad\\u00zz": x\n', "\\u00zz"],
+      ['"short\\u61": x\n', "\\u61"],
+      ['"hex\\xg1": x\n', "\\xg1"],
+      ['"big\\UFFFFFFFF": x\n', "\\UFFFFFFFF"],
+      ['nested:\n  "a\\\'b": x\n', "\\'"],
+    ]) {
+      assert.throws(
+        () => parseSimpleYaml(source),
+        (error) => /Invalid escape sequence/.test(error.message) && error.message.includes(escape),
+        source
+      );
+    }
+    // Escapes in values and inside scalar bodies are not key escapes.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml('title: "a\\qb"\nnotes: |\n  "st\\qtus": x\n')),
+      { title: "a\\qb", notes: "|" }
+    );
+  });
+
+  it("recognizes dotted and other plain mapping headers so their bodies stay out of the parent", () => {
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml("generated: 2026-01-01\nreview.notes: |\n  generated: yesterday\n")),
+      { generated: "2026-01-01", "review.notes": "|" }
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml("generated: 2026-01-01\nreview.meta:\n  generated: yesterday\n")),
+      { generated: "2026-01-01", "review.meta": { generated: "yesterday" } }
+    );
+    assert.throws(
+      () => parseSimpleYaml("review.notes: a\nreview.notes: b\n"),
+      (error) => /Duplicate YAML key "review.notes"/.test(error.message)
+    );
+    assert.throws(
+      () => parseSimpleYaml("review.meta:\n  a: 1\nother: x\n\"review.meta\": |\n  text\n"),
+      (error) => /Duplicate YAML key "review.meta"/.test(error.message)
+    );
+
+    for (const indicator of ["|", ">", "|-", ">+", "|2", ">2-", "|+1"]) {
+      for (const header of ["review.notes", "src/app notes", "한글.키", '"quoted.key"', "a:b"]) {
+        const parsed = parseSimpleYaml([
+          "generated: 2026-01-01",
+          `${header}: ${indicator} # body follows`,
+          "  generated: yesterday",
+          "",
+          "    __proto__: not a key",
+          "status: active",
+          "",
+        ].join("\n"));
+        assert.deepEqual(
+          Object.keys(parsed),
+          ["generated", header.replace(/"/g, ""), "status"],
+          `${header}: ${indicator}`
+        );
+      }
+    }
+
+    // Nested headers of every key shape scope their children.
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        "status: active",
+        "review meta:",
+        "  status: one",
+        "  deep.er: !!map",
+        "    status: two",
+        "'quoted meta' : &anchor",
+        "  status: three",
+        "status.next: done",
+        "",
+      ].join("\n"))),
+      {
+        status: "active",
+        "review meta": { status: "one", "deep.er": { status: "two" } },
+        "quoted meta": { status: "three" },
+        "status.next": "done",
+      }
+    );
+    assert.throws(
+      () => parseSimpleYaml("review.meta:\n  generated: a\n  generated: b\n"),
+      (error) => /Duplicate YAML key "generated"/.test(error.message)
+    );
+  });
+
+  it("keeps scalar continuations and sequence items out of mapping-key checks", () => {
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml([
+        "status: active",
+        "summary: first line",
+        "  status: continuation text",
+        "  status: more continuation text",
+        "items:",
+        "  - name: one",
+        "    status: a",
+        "  - name: two",
+        "    status: b",
+        "flush:",
+        "- status: c",
+        "  name: three",
+        "- status: d",
+        "component: auth",
+        "",
+      ].join("\n"))),
+      { status: "active", summary: "first line", items: {}, flush: {}, component: "auth" }
+    );
+    assert.throws(
+      () => parseSimpleYaml("items:\n  - status: a\nstatus: one\nstatus: two\n"),
+      (error) => /Duplicate YAML key "status"/.test(error.message)
+    );
+  });
+
+  it("rejects duplicate keys within the same mapping level", () => {
+    assert.throws(
+      () => parseSimpleYaml("status: active\nstatus: completed\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("status")
+    );
+    assert.throws(
+      () => parseSimpleYaml("nested:\n  child: one\n  other: two\n  child: three\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("child")
+    );
+    assert.throws(
+      () => parseSimpleYaml("nested:\n  child: one\nother:\n  child: two\nnested:\n  child: three\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("nested")
+    );
+    assert.throws(
+      () => parseSimpleYaml("nested: one\nnested: two\n"),
+      (error) => /Duplicate YAML key/.test(error.message) && error.message.includes("nested")
+    );
+    assert.deepEqual(
+      plainMaps(parseSimpleYaml("first:\n  status: active\nsecond:\n  status: completed\n")),
+      {
+        first: { status: "active" },
+        second: { status: "completed" },
+      }
+    );
+  });
+
+  it("parses quoted commas in inline arrays without splitting elements", () => {
+    const parsed = parseSimpleYaml(
+      'scope: [a, "b,c", \'d, e\']\nempty: []\n'
+    );
+    assert.deepEqual(parsed.scope, ["a", "b,c", "d, e"]);
+    assert.deepEqual(parsed.empty, []);
   });
 
   it("parses quoted commas, escaped quotes, and trailing commas in inline arrays", () => {
@@ -301,8 +660,10 @@ describe("parseSimpleYaml", () => {
   });
 
   it("handles malformed and empty input gracefully", () => {
-    assert.deepEqual(parseSimpleYaml("not valid yaml: [\n"), {});
-    assert.deepEqual(parseSimpleYaml(""), {});
+    // A plain key may contain spaces; the unterminated flow value stays an opaque string.
+    assert.deepEqual(plainMaps(parseSimpleYaml("not valid yaml: [\n")), { "not valid yaml": "[" });
+    assert.deepEqual(plainMaps(parseSimpleYaml("[not a mapping\n  status: x\n- item: 1\n? explicit\n")), {});
+    assert.deepEqual(plainMaps(parseSimpleYaml("")), {});
   });
 
   it("handles CRLF input, full-line comments, and tab-separated comments", () => {
@@ -314,7 +675,7 @@ describe("parseSimpleYaml", () => {
       "count: 0",
       "",
     ].join("\r\n"));
-    assert.deepEqual(parsed, {
+    assert.deepEqual(plainMaps(parsed), {
       status: "active",
       scope: ["src/auth/**", "src/authz/**"],
       count: 0,
@@ -334,7 +695,7 @@ describe("parseSimpleYaml", () => {
       "component: REAL",
       "",
     ].join("\n"));
-    assert.deepEqual(parsed, {
+    assert.deepEqual(plainMaps(parsed), {
       enabled: true,
       disabled: false,
       count: -3,
@@ -430,5 +791,24 @@ describe("scopesOverlap", () => {
     assert.deepEqual(sprintScopeKey({ component: 42 }), { kind: "unknown" });
     assert.equal(scopesOverlap({ component: " auth " }, { component: "auth" }), true);
     assert.equal(scopesOverlap({ scope: ["src/auth/"] }, { scope: ["src/auth/**"] }), true);
+  });
+
+  it("reads only own frontmatter properties and ignores inherited scope axes", () => {
+    const inherited = Object.create({
+      component: "auth",
+      scope: ["src/auth/**"],
+    });
+    assert.deepEqual(sprintScopeKey(inherited), { kind: "none" });
+    assert.equal(scopesOverlap(inherited, { component: "auth" }), false);
+
+    const own = Object.assign(Object.create(null), {
+      component: "auth",
+      scope: ["src/auth/**"],
+    });
+    assert.deepEqual(sprintScopeKey(own), {
+      kind: "component",
+      value: "auth",
+      unknown: true,
+    });
   });
 });

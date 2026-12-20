@@ -120,6 +120,16 @@ describe("buildSprintContent", () => {
     assert.match(content, /^# Handle SQL '' literals$/m);
   });
 
+  it("round-trips a component with backslashes and apostrophes through the frontmatter", () => {
+    for (const component of ["foo\\", "a\\b", "it's\\"]) {
+      const content = buildSprintContent({
+        ...parseArgs(["topic", "--component", component]),
+        started: "2026-04-05", due: "TBD",
+      });
+      assert.equal(parseFrontmatter(content).component, component, content);
+    }
+  });
+
   it("omits both spec fields when none were requested (B3, #426)", () => {
     const content = buildSprintContent({
       milestone: "m", started: "2026-04-05", due: "TBD", topic: "cold",
@@ -560,6 +570,31 @@ describe("createSprintFile", () => {
     assert.match(written, /due: TBD\n---/);
     assert.doesNotMatch(written, /^objectives:/m);
     assert.doesNotMatch(written, /^component:/m);
+  });
+
+  it("writes a backslash-ending component that sprint-state reads back, next to a legacy file", () => {
+    const backlogDir = path.join(tmpDir, ".dev-backlog");
+    const sprintsDir = path.join(backlogDir, "sprints");
+    // Legacy writer output: the value sat verbatim inside double quotes.
+    fs.mkdirSync(sprintsDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sprintsDir, "2026-04-01-legacy.md"),
+      '---\nmilestone: "M"\nstatus: active\nstarted: 2026-04-01\ndue: TBD\ncomponent: "legacy\\"\n---\n\n# legacy\n'
+    );
+    const result = createSprintFile({
+      topic: "fresh",
+      milestone: "M",
+      component: "fresh\\",
+      sprintsDir,
+      today: new Date("2026-04-05T09:00:00Z"),
+    });
+    assert.equal(result.created, true);
+
+    const state = readSprintState({ backlogDir });
+    assert.deepEqual(
+      state.active_sprints.map((record) => parseFrontmatter(fs.readFileSync(record.path, "utf-8")).component).sort(),
+      ["fresh\\", "legacy\\"]
+    );
   });
 
   it("accepts any --component string with no spec/ present and reads nothing there (#426)", () => {

@@ -195,7 +195,9 @@ describe("parseReport", () => {
       "---",
     ].join("\n");
     assert.equal(parseFrontmatter(`\uFEFF${frontmatter}`).generated, "2026-04-18");
-    assert.deepEqual(parseFrontmatter(`\uFEFF\uFEFF${frontmatter}`), {});
+    const doubleBom = parseFrontmatter(`\uFEFF\uFEFF${frontmatter}`);
+    assert.equal(Object.getPrototypeOf(doubleBom), null);
+    assert.deepEqual(Object.keys(doubleBom), []);
 
     const report = [
       frontmatter,
@@ -210,8 +212,193 @@ describe("parseReport", () => {
     assert.equal(single.anchors[0].anchorLine, 5);
 
     const double = parseReport(`\uFEFF\uFEFF${report}`);
-    assert.deepEqual(double.frontmatter, {});
+    assert.equal(Object.getPrototypeOf(double.frontmatter), null);
+    assert.deepEqual(Object.keys(double.frontmatter), []);
     assert.equal(double.anchors.length, 1);
+  });
+
+  it("uses null-prototype frontmatter and rejects forbidden or duplicate keys", () => {
+    const parsed = parseFrontmatter("---\ngenerated: 2026-04-18\n---\n");
+    assert.equal(Object.getPrototypeOf(parsed), null);
+    assert.equal(parsed.generated, "2026-04-18");
+    assert.equal(resolveReportDate(parsed, "2026-12-31T23:59:59.000Z"), "2026-04-18");
+
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.throws(
+        () => parseFrontmatter(`---\n${key}: value\n---\n`),
+        (error) => /Forbidden frontmatter key/.test(error.message) && error.message.includes(key),
+        key
+      );
+    }
+    assert.throws(
+      () => parseFrontmatter("---\ngenerated: 2026-04-18\ngenerated: 2026-04-19\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message)
+        && error.message.includes("generated")
+    );
+    assert.throws(
+      () => parseFrontmatter("\uFEFF---\ngenerated: 2026-04-18\ngenerated: 2026-04-19\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message)
+        && error.message.includes("generated")
+    );
+  });
+
+  it("reads compact key:value frontmatter fields", () => {
+    const frontmatter = parseFrontmatter("---\ngenerated:2026-04-18\nscope:open\n---\n");
+    assert.equal(frontmatter.generated, "2026-04-18");
+    assert.equal(frontmatter.scope, "open");
+    assert.throws(
+      () => parseFrontmatter("---\ngenerated:2026-04-18\ngenerated: 2026-04-19\n---\n"),
+      (error) => /Duplicate frontmatter key "generated" in report/.test(error.message)
+    );
+  });
+
+  it("reads compact keys with whitespace before the colon for the report date", () => {
+    const now = "2026-12-31T23:59:59.000Z";
+    const spaced = parseFrontmatter("---\ngenerated :2026-01-01\n---\n");
+    assert.equal(spaced.generated, "2026-01-01");
+    assert.equal(resolveReportDate(spaced, now), "2026-01-01");
+    const bad = parseFrontmatter("---\ngenerated :bad\n---\n");
+    assert.equal(bad.generated, "bad");
+    assert.throws(
+      () => resolveReportDate(bad, now),
+      /Invalid report frontmatter generated date: "bad"/
+    );
+  });
+
+  it("rejects an unterminated quoted value instead of swallowing the report date", () => {
+    for (const generated of ["2026-01-01", "bad"]) {
+      for (const note of ['note:"unfinished: text', "note: 'unfinished: text"]) {
+        assert.throws(
+          () => parseFrontmatter(`---\n${note}\ngenerated: ${generated}\n---\n`),
+          /Unterminated quoted frontmatter value for key "note" in report/,
+          `${note} / ${generated}`
+        );
+      }
+    }
+    // A later key's opening quote must not close the open value and hide the date.
+    for (const generated of ["2026-01-01", "bad"]) {
+      for (const [note, scope] of [['note:"unfinished: text', 'scope: "open"'], ["note: 'unfinished: text", "scope: 'open'"]]) {
+        assert.throws(
+          () => parseFrontmatter(`---\n${note}\ngenerated: ${generated}\n${scope}\n---\n`),
+          /Unterminated quoted frontmatter value for key "note" in report/,
+          `${note} / ${generated} / ${scope}`
+        );
+      }
+    }
+    const closed = parseFrontmatter('---\nnote:"finished: text"\ngenerated: 2026-01-01\n---\n');
+    assert.equal(closed.note, "finished: text");
+    assert.equal(resolveReportDate(closed, "2026-12-31T23:59:59.000Z"), "2026-01-01");
+  });
+
+  it("normalizes quoted keys and whitespace before colons", () => {
+    for (const key of ["__proto__", "constructor", "prototype"]) {
+      assert.throws(
+        () => parseFrontmatter(`---\n"${key}": value\n---\n`),
+        (error) => /Forbidden frontmatter key/.test(error.message) && error.message.includes(key),
+        key
+      );
+      assert.throws(
+        () => parseFrontmatter(`---\n  '${key}' : value\n---\n`),
+        (error) => /Forbidden frontmatter key/.test(error.message) && error.message.includes(key),
+        `nested.${key}`
+      );
+    }
+    assert.throws(
+      () => parseFrontmatter('---\nstatus: active\n"status": completed\n---\n'),
+      (error) => /Duplicate frontmatter key/.test(error.message) && error.message.includes("status")
+    );
+    assert.throws(
+      () => parseFrontmatter("---\nstatus: active\nstatus : completed\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message) && error.message.includes("status")
+    );
+  });
+
+  it("decodes escaped quoted keys before forbidden and duplicate checks", () => {
+    assert.throws(
+      () => parseFrontmatter('---\nstatus: active\n"st\\u0061tus": completed\n---\n'),
+      (error) => /Duplicate frontmatter key "status" in report/.test(error.message)
+    );
+    assert.throws(
+      () => parseFrontmatter('---\n"\\u005f_proto__": x\n---\n'),
+      (error) => /Forbidden frontmatter key "__proto__" in report/.test(error.message)
+    );
+    assert.throws(
+      () => parseFrontmatter("---\n'it''s': a\n\"it's\": b\n---\n"),
+      (error) => /Duplicate frontmatter key "it's" in report/.test(error.message)
+    );
+    for (const [key, escape] of [['"st\\qtus"', "\\q"], ['"bad\\u00zz"', "\\u00zz"], ['"hex\\x4"', "\\x4"]]) {
+      assert.throws(
+        () => parseFrontmatter(`---\n${key}: x\n---\n`),
+        (error) => /Invalid escape sequence/.test(error.message)
+          && /in report/.test(error.message)
+          && error.message.includes(escape),
+        key
+      );
+    }
+    assert.equal(Object.prototype.polluted, undefined);
+  });
+
+  it("scopes block scalar bodies and nested mappings under dotted headers", () => {
+    const literal = parseFrontmatter("---\ngenerated: 2026-01-01\nreview.notes: |\n  generated: yesterday\n---\n");
+    assert.deepEqual(Object.keys(literal), ["generated", "review.notes"]);
+    assert.equal(literal.generated, "2026-01-01");
+    assert.equal(resolveReportDate(literal, "2026-12-31T23:59:59.000Z"), "2026-01-01");
+
+    const nested = parseFrontmatter("---\ngenerated: 2026-01-01\nreview.meta:\n  generated: yesterday\n---\n");
+    assert.deepEqual(Object.keys(nested), ["generated", "review.meta"]);
+    assert.equal(nested.generated, "2026-01-01");
+    assert.equal(nested["review.meta"].generated, "yesterday");
+
+    for (const indicator of ["|-", ">+", ">", "|2-"]) {
+      const parsed = parseFrontmatter(
+        `---\ngenerated: 2026-01-01\nreview notes/v2: ${indicator}\n  generated: yesterday\n\n  status: x\n---\n`
+      );
+      assert.deepEqual(Object.keys(parsed), ["generated", "review notes/v2"], indicator);
+    }
+
+    assert.throws(
+      () => parseFrontmatter("---\nreview.notes: a\nreview.notes: b\n---\n"),
+      (error) => /Duplicate frontmatter key "review.notes" in report/.test(error.message)
+    );
+  });
+
+  it("ignores comments, block scalars, and nested mappings when checking duplicate root keys", () => {
+    const parsed = parseFrontmatter([
+      "---",
+      "# note:",
+      "# note:",
+      "generated: 2026-04-18",
+      "notes: |",
+      "  generated: yesterday",
+      "  status: completed",
+      "first:",
+      "  status: active",
+      "second:",
+      "  status: completed",
+      "---",
+      "",
+    ].join("\n"));
+    assert.equal(parsed.generated, "2026-04-18");
+    assert.equal(Object.hasOwn(parsed, "note"), false);
+    assert.deepEqual(Object.keys(parsed), ["generated", "notes", "first", "second"]);
+    assert.equal(parsed.first.status, "active");
+    assert.equal(parsed.second.status, "completed");
+
+    const commented = parseFrontmatter([
+      "---",
+      "status: active",
+      "metadata: # historical information",
+      "  status: completed",
+      "---",
+      "",
+    ].join("\n"));
+    assert.equal(commented.status, "active");
+    assert.equal(commented.metadata.status, "completed");
+
+    assert.throws(
+      () => parseFrontmatter("---\nfirst:\n  status: active\n  status: completed\n---\n"),
+      (error) => /Duplicate frontmatter key/.test(error.message) && error.message.includes("status")
+    );
   });
 
   it("does not enforce the retired dev-backlog AC-marker protocol", () => {
